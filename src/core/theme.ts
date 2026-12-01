@@ -1,4 +1,4 @@
-/** Shared visual theme for every bear-bot response. */
+import type { CommandContext } from "./types.ts";
 
 export const COLORS = {
 	/** Bear brown, used for the main embeds. */
@@ -15,14 +15,10 @@ export const COLORS = {
 /** The bot's footer, used on every embed. */
 export const FOOTER_TEXT = "🐻 bear-bot";
 
-export function formatCoins(amount: number): string {
-	return `${amount.toLocaleString("en-US")} BC`;
-}
-
 /** Formats a duration in milliseconds as a compact human string. */
 export function formatDuration(ms: number): string {
 	if (ms <= 0) return "now";
-	const seconds = Math.floor(ms / 1000);
+	const seconds = Math.ceil(ms / 1000);
 	const minutes = Math.floor(seconds / 60);
 	const hours = Math.floor(minutes / 60);
 	const days = Math.floor(hours / 24);
@@ -43,6 +39,9 @@ export function formatDuration(ms: number): string {
 }
 
 /** Renders the invocation prefix for the platform a command was used on. */
-export function usageFor(platform: "discord" | "fluxer", name: string): string {
-	return platform === "discord" ? `/${name}` : `!bear ${name}`;
+export function usageFor(
+	{ platform, prefix }: Pick<CommandContext, "platform" | "prefix">,
+	name: string,
+): string {
+	return platform === "discord" ? `/${name}` : `${prefix ?? "!"}bear ${name}`;
 }

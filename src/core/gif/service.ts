@@ -31,10 +31,6 @@ function isGifUrl(url: string): boolean {
 	return /\.gif(\?|$)/i.test(url);
 }
 
-function isAnimatedUrl(url: string): boolean {
-	return /\.(gif|mp4|webm)(\?|$)/i.test(url);
-}
-
 export class GifService {
 	private readonly fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
 	private readonly timeoutMs: number;
@@ -46,14 +42,16 @@ export class GifService {
 
 	/** Searches for a GIF matching the query. */
 	async search(query: string): Promise<GifResult | null> {
+		const signal = AbortSignal.timeout(this.timeoutMs);
 		const providers: (() => Promise<GifResult | null>)[] = [];
 
-		if (this.options.klipyAppKey) providers.push(() => this.searchKlipy(query));
-		if (this.options.tenorApiKey) providers.push(() => this.searchTenor(query));
-		if (this.options.giphyApiKey) providers.push(() => this.searchGiphy(query));
-		providers.push(() => this.searchGiphyPublic(query));
+		if (this.options.klipyAppKey) providers.push(() => this.searchKlipy(query, signal));
+		if (this.options.tenorApiKey) providers.push(() => this.searchTenor(query, signal));
+		if (this.options.giphyApiKey) providers.push(() => this.searchGiphy(query, signal));
+		providers.push(() => this.searchGiphyPublic(query, signal));
 
 		for (const provider of providers) {
+			if (signal.aborted) break;
 			try {
 				const result = await provider();
 				if (result) return result;
@@ -64,52 +62,52 @@ export class GifService {
 		return null;
 	}
 
-	private async request(url: string): Promise<Response> {
+	private async request(url: string, signal: AbortSignal): Promise<Response> {
 		return this.fetchImpl(url, {
 			headers: { "user-agent": USER_AGENT, accept: "application/json,text/html,*/*" },
-			signal: AbortSignal.timeout(this.timeoutMs),
+			signal,
 		});
 	}
 
-	/** Klipy (formerly Tenor) API. */
-	private async searchKlipy(query: string): Promise<GifResult | null> {
+	private async searchKlipy(query: string, signal: AbortSignal): Promise<GifResult | null> {
 		const key = this.options.klipyAppKey;
 		if (!key) return null;
 
-		const url = new URL(`https://api.klipy.com/api/v1/${key}/gifs/search`);
+		const url = new URL(`https://api.klipy.com/api/v1/${encodeURIComponent(key)}/gifs/search`);
 		url.searchParams.set("q", query);
 		url.searchParams.set("per_page", "12");
 		url.searchParams.set("page", "1");
 		url.searchParams.set("customer_id", this.options.customerId ?? "bear-bot");
 		url.searchParams.set("locale", "en_US");
 
-		const response = await this.request(url.toString());
+		const response = await this.request(url.toString(), signal);
 		if (!response.ok) return null;
 		const payload: unknown = await response.json();
 		return this.pickKlipyResult(payload);
 	}
 
 	private pickKlipyResult(payload: unknown): GifResult | null {
-		const items = findArray(payload);
+		const items = readRecord(readRecord(payload)?.data)?.data;
+		if (!Array.isArray(items)) return null;
 		for (const item of items) {
-			const media = readRecord(item)?.media;
-			if (!media) continue;
-			const gif = readRecord(media)?.gif;
-			const gifUrl = readRecord(gif)?.url;
-			if (typeof gifUrl === "string" && isGifUrl(gifUrl)) {
-				const title = readRecord(item)?.title;
-				return {
-					url: gifUrl,
-					provider: "klipy",
-					...(typeof title === "string" ? { title } : {}),
-				};
+			const entry = readRecord(item);
+			const file = readRecord(entry?.file);
+			for (const size of ["md", "sm", "hd", "xs"]) {
+				const gifUrl = readRecord(readRecord(file?.[size])?.gif)?.url;
+				if (typeof gifUrl === "string" && isGifUrl(gifUrl)) {
+					return {
+						url: gifUrl,
+						provider: "klipy",
+						title: typeof entry?.title === "string" ? entry.title : undefined,
+					};
+				}
 			}
 		}
 		return null;
 	}
 
 	/** Tenor v2 API. */
-	private async searchTenor(query: string): Promise<GifResult | null> {
+	private async searchTenor(query: string, signal: AbortSignal): Promise<GifResult | null> {
 		const key = this.options.tenorApiKey;
 		if (!key) return null;
 
@@ -117,30 +115,26 @@ export class GifService {
 		url.searchParams.set("q", query);
 		url.searchParams.set("key", key);
 		url.searchParams.set("limit", "8");
-		url.searchParams.set("media_filter", "gif,webp,mp4");
+		url.searchParams.set("media_filter", "gif");
 
-		const response = await this.request(url.toString());
+		const response = await this.request(url.toString(), signal);
 		if (!response.ok) return null;
 		const payload: unknown = await response.json();
 		const results = readRecord(payload)?.results;
 		if (!Array.isArray(results)) return null;
 
 		for (const result of results) {
-			const formats = readRecord(result)?.media_formats;
-			if (!formats) continue;
-			const record = readRecord(formats);
-			for (const format of ["gif", "webp", "mp4"]) {
-				const url = readRecord(record?.[format])?.url;
-				if (typeof url === "string" && isAnimatedUrl(url)) {
-					return { url, provider: "tenor" };
-				}
+			const formats = readRecord(readRecord(result)?.media_formats);
+			const url = readRecord(formats?.gif)?.url;
+			if (typeof url === "string" && isGifUrl(url)) {
+				return { url, provider: "tenor" };
 			}
 		}
 		return null;
 	}
 
 	/** Giphy API (requires an API key). */
-	private async searchGiphy(query: string): Promise<GifResult | null> {
+	private async searchGiphy(query: string, signal: AbortSignal): Promise<GifResult | null> {
 		const key = this.options.giphyApiKey;
 		if (!key) return null;
 
@@ -150,7 +144,7 @@ export class GifService {
 		url.searchParams.set("limit", "8");
 		url.searchParams.set("rating", "pg");
 
-		const response = await this.request(url.toString());
+		const response = await this.request(url.toString(), signal);
 		if (!response.ok) return null;
 		const payload: unknown = await response.json();
 		const data = readRecord(payload)?.data;
@@ -179,9 +173,9 @@ export class GifService {
 	 * Keyless fallback: read the public Giphy search page and pick the first
 	 * full size GIF it links to. Used when no API key is configured.
 	 */
-	private async searchGiphyPublic(query: string): Promise<GifResult | null> {
+	private async searchGiphyPublic(query: string, signal: AbortSignal): Promise<GifResult | null> {
 		const url = `https://giphy.com/search/${encodeURIComponent(query)}`;
-		const response = await this.request(url);
+		const response = await this.request(url, signal);
 		if (!response.ok) return null;
 		const html = await response.text();
 
@@ -197,23 +191,4 @@ export class GifService {
 function readRecord(value: unknown): Record<string, unknown> | undefined {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
 	return value as Record<string, unknown>;
-}
-
-/** Finds the first array of objects in a payload, whatever the wrapper is. */
-function findArray(payload: unknown): unknown[] {
-	const record = readRecord(payload);
-	if (!record) return [];
-	for (const value of Object.values(record)) {
-		if (Array.isArray(value) && value.length > 0) return value;
-	}
-	const data = record?.data;
-	if (data) {
-		const dataRecord = readRecord(data);
-		if (dataRecord) {
-			for (const value of Object.values(dataRecord)) {
-				if (Array.isArray(value) && value.length > 0) return value;
-			}
-		}
-	}
-	return [];
 }

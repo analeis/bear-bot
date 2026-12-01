@@ -1,163 +1,199 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Economy, type Encounter } from "../src/core/economy/economy.ts";
+import { openDatabase } from "../src/db/index.ts";
 import { createHarness, describeResponse, run } from "./helpers.ts";
 
-describe("bear economy", () => {
-	test("a hunt costs stamina and yields loot", async () => {
-		const { economy, registry } = createHarness();
-		const before = economy.getUser("guild-1", "user-1");
+const bear = { scope: "discord:guild-1", userId: "user-1" };
 
-		const response = await run(registry, "hunt");
-		const text = describeResponse(response);
+function game(encounterRoll = 0.9, quantityRoll = 0.5) {
+	let now = 0;
+	const rolls: number[] = [];
+	const harness = createHarness({ now: () => now, random: () => rolls.shift() ?? 0.9 });
+	const play = (command: string, options = {}) =>
+		run(harness.registry, command, options).then(describeResponse);
+	return {
+		...harness,
+		advance: (minutes: number) => {
+			now += minutes * 60_000;
+		},
+		play,
+		hunt() {
+			rolls.push(0, quantityRoll);
+			if (!harness.economy.encounter(bear)) rolls.push(encounterRoll);
+			return play("hunt");
+		},
+	};
+}
 
-		expect(text).toContain("Hunt complete");
-		const after = economy.getUser("guild-1", "user-1");
-		expect(after.stamina).toBe(before.stamina - 25);
-		expect(after.hunts).toBe(1);
-		expect(economy.inventory("guild-1", "user-1").length).toBeGreaterThan(0);
+describe("woodland economy", () => {
+	test("hunt, barter, and eat without minting currency", async () => {
+		const { play, hunt, economy } = game();
+		expect(await hunt()).toContain("2 × Trout");
+		expect(economy.den(bear).stamina).toBe(75);
+		expect(await play("trade", { offer: "honey" })).toContain("1 × Honey");
+		expect(economy.inventory(bear)).toEqual([{ item: "honey", qty: 1 }]);
+		expect(await play("eat", { item: "honey" })).toContain("restored 25 stamina");
+		expect(economy.inventory(bear)).toEqual([]);
+		expect(economy.den(bear)).toMatchObject({ stamina: 100, gold: 0, amber: 0, hunts: 1 });
 	});
 
-	test("hunting twice in a row hits the cooldown", async () => {
-		const { registry } = createHarness();
-
-		await run(registry, "hunt");
-		const second = await run(registry, "hunt");
-
-		expect(describeResponse(second)).toContain("Still hunting");
+	test("daily rewards and cooldown work at timestamp zero", async () => {
+		const { play, economy, advance } = game();
+		expect(await play("daily")).toContain("Daily supplies");
+		expect(await play("daily")).toContain("Come back later");
+		expect(economy.inventory(bear)).toEqual([
+			{ item: "berries", qty: 3 },
+			{ item: "honey", qty: 1 },
+		]);
+		expect(economy.encounter(bear)).toBeNull();
+		advance(24 * 60);
+		expect(await play("daily")).toContain("Daily supplies");
 	});
 
-	test("buying and selling moves coins and items", async () => {
-		const { economy, registry } = createHarness();
-		economy.addCoins("guild-1", "user-1", 500, "test");
-
-		const buy = await run(registry, "buy", { item: "salmon", amount: 2 });
-		expect(describeResponse(buy)).toContain("Purchase complete");
-		expect(economy.getItemQty("guild-1", "user-1", "salmon")).toBe(2);
-		expect(economy.getUser("guild-1", "user-1").coins).toBe(500 - 45 * 2);
-
-		const sell = await run(registry, "sell", { item: "salmon", amount: 2 });
-		expect(describeResponse(sell)).toContain("Sale complete");
-		expect(economy.getItemQty("guild-1", "user-1", "salmon")).toBe(0);
-		expect(economy.getUser("guild-1", "user-1").coins).toBe(500 - 45 * 2 + 28 * 2);
+	test("cooldowns and stamina use the same clock", async () => {
+		const { hunt, play, economy, advance } = game();
+		await hunt();
+		expect(await play("hunt")).toContain("Ready in 5m");
+		advance(5.5);
+		expect(economy.den(bear).stamina).toBe(80);
+		await hunt();
+		advance(0.5);
+		expect(economy.den(bear).stamina).toBe(56);
 	});
 
-	test("buying without coins is refused", async () => {
-		const { registry } = createHarness();
-
-		const response = await run(registry, "buy", { item: "golden_paw" });
-		expect(describeResponse(response)).toContain("Not enough coins");
+	test("a failed inventory write rolls back the entire barter", async () => {
+		const { db, hunt, play, economy } = game();
+		await hunt();
+		db.exec(`CREATE TRIGGER reject_honey BEFORE INSERT ON resources
+			WHEN NEW.item = 'honey' BEGIN SELECT RAISE(ABORT, 'simulated failure'); END`);
+		expect(await play("trade", { offer: "honey" })).toContain("could not be completed");
+		expect(economy.inventory(bear)).toEqual([{ item: "trout", qty: 2 }]);
 	});
 
-	test("unknown items are reported", async () => {
-		const { registry } = createHarness();
-
-		const response = await run(registry, "buy", { item: "dragon" });
-		expect(describeResponse(response)).toContain("Unknown item");
-		expect(describeResponse(response)).toContain("to buy");
-	});
-
-	test("eating food restores stamina", async () => {
-		const { economy, registry } = createHarness();
-		economy.addItem("guild-1", "user-1", "honey", 1);
-		economy.spendStamina("guild-1", "user-1", 80);
-
-		const response = await run(registry, "eat", { item: "honey" });
-		expect(describeResponse(response)).toContain("Nom");
-		expect(economy.getUser("guild-1", "user-1").stamina).toBe(55);
-		expect(economy.getItemQty("guild-1", "user-1", "honey")).toBe(0);
-	});
-
-	test("giving transfers items to another bear", async () => {
-		const { economy, registry } = createHarness();
-		economy.addItem("guild-1", "user-1", "berries", 3);
-
-		const response = await run(registry, "give", {
-			item: "berries",
-			amount: 2,
-			user: "user-2",
-		});
-		expect(describeResponse(response)).toContain("Gift delivered");
-		expect(economy.getItemQty("guild-1", "user-1", "berries")).toBe(1);
-		expect(economy.getItemQty("guild-1", "user-2", "berries")).toBe(2);
-	});
-
-	test("the daily reward can only be claimed once a day", async () => {
-		const { economy, registry } = createHarness();
-
-		const first = await run(registry, "daily");
-		expect(describeResponse(first)).toContain("Daily reward");
-		expect(economy.getUser("guild-1", "user-1").coins).toBeGreaterThan(0);
-
-		const second = await run(registry, "daily");
-		expect(describeResponse(second)).toContain("Not yet");
-	});
-
-	test("economies are isolated per guild", async () => {
-		const { economy, registry } = createHarness();
-		economy.addCoins("guild-1", "user-1", 100, "test");
-
-		const response = await run(registry, "balance", {}, { guildId: "guild-2" });
-		expect(describeResponse(response)).toContain("0 BC");
-	});
-
-	test("the leaderboard ranks the richest bears", async () => {
-		const { economy, registry } = createHarness();
-		economy.addCoins("guild-1", "user-1", 900, "test");
-		economy.addCoins("guild-1", "user-2", 100, "test");
-
-		const response = await run(registry, "leaderboard");
-		const text = describeResponse(response);
-		expect(text).toContain("Richest bears");
-		expect(text.indexOf("user-1")).toBeLessThan(text.indexOf("user-2"));
+	test("gifts move inventory and den/leaderboard are isolated per platform and guild", async () => {
+		const { hunt, play, economy, registry } = game();
+		await hunt();
+		expect(await play("give", { item: "trout", user: "123456789", amount: 2 })).toContain(
+			"Gift delivered",
+		);
+		expect(economy.inventory(bear)).toEqual([]);
+		expect(economy.inventory({ ...bear, userId: "123456789" })).toEqual([
+			{ item: "trout", qty: 2 },
+		]);
+		expect(await play("leaderboard")).toContain("<@user-1> — 1");
+		for (const overrides of [{ platform: "fluxer" as const }, { guildId: "second-guild" }]) {
+			expect(describeResponse(await run(registry, "leaderboard", {}, overrides))).toContain(
+				"Nobody",
+			);
+		}
 	});
 });
 
-describe("inventory order", () => {
-	test("the rarest items come first", async () => {
-		const { economy, registry } = createHarness();
-		economy.addItem("guild-1", "user-1", "acorn", 1);
-		economy.addItem("guild-1", "user-1", "golden_fish", 1);
-		economy.addItem("guild-1", "user-1", "honeycomb", 1);
-		economy.addItem("guild-1", "user-1", "salmon", 1);
+describe("human encounters", () => {
+	test("an encounter survives a restart and is not replaced by another outing", () => {
+		const directory = mkdtempSync(join(tmpdir(), "bear-bot-test-"));
+		const path = join(directory, "economy.db");
+		try {
+			const db = openDatabase(path);
+			let active: Encounter | null;
+			try {
+				const economy = new Economy(db, { now: () => 0, random: () => 0 });
+				economy.activity(bear, "hunt");
+				active = economy.encounter(bear);
+				expect(active?.kind).toBe("village");
+			} finally {
+				db.close();
+			}
 
-		const response = await run(registry, "inventory");
-		const text = describeResponse(response);
-		expect(text.indexOf("Golden Fish")).toBeLessThan(text.indexOf("Honeycomb"));
-		expect(text.indexOf("Honeycomb")).toBeLessThan(text.indexOf("Salmon"));
-	});
-});
-
-describe("stamina clock", () => {
-	test("spending stamina does not grant back the points already earned", async () => {
-		let now = 1_700_000_000_000;
-		const { economy, registry } = createHarness({
-			now: () => now,
-		});
-
-		expect(economy.getUser("guild-1", "user-1").stamina).toBe(100);
-
-		// One minute later a point has regenerated, capped at the maximum.
-		now += 60_000;
-		await run(registry, "hunt");
-		expect(economy.getUser("guild-1", "user-1").stamina).toBe(75);
-
-		// Another minute buys exactly one more point.
-		now += 60_000;
-		expect(economy.getUser("guild-1", "user-1").stamina).toBe(76);
+			const restarted = openDatabase(path);
+			try {
+				const economy = new Economy(restarted, { now: () => 60_000, random: () => 0.5 });
+				economy.activity(bear, "forage");
+				expect(economy.encounter(bear)).toEqual(active);
+				expect(economy.encounter({ ...bear, userId: "someone-else" })).toBeNull();
+				expect(economy.den(bear).amber).toBe(0);
+			} finally {
+				restarted.close();
+			}
+		} finally {
+			rmSync(directory, { recursive: true });
+		}
 	});
 
-	test("eating resets the regeneration clock", async () => {
-		let now = 1_700_000_000_000;
-		const { economy, registry } = createHarness({
-			now: () => now,
-		});
-		economy.addItem("guild-1", "user-1", "honey", 1);
+	test("acceptance rolls back the resource cost if crediting Gold fails", async () => {
+		const { db, hunt, play, economy } = game(0.05);
+		await hunt();
+		const open = economy.encounter(bear);
+		if (!open) throw new Error("Expected an encounter");
+		db.exec(`CREATE TRIGGER reject_gold BEFORE UPDATE OF gold ON dens
+			BEGIN SELECT RAISE(ABORT, 'simulated failure'); END`);
+		expect(await play("encounter", { choice: "accept", id: open.id })).toContain(
+			"could not be completed",
+		);
+		expect(economy.inventory(bear)).toEqual([{ item: "trout", qty: 2 }]);
+		expect(economy.encounter(bear)).toEqual(open);
+		expect(economy.den(bear).gold).toBe(0);
+	});
 
-		now += 60_000;
-		await run(registry, "hunt");
-		now += 60_000;
-		await run(registry, "eat", { item: "honey" });
+	test("the beekeeper awards Gold only on acceptance and only once", async () => {
+		const { hunt, play, economy } = game(0.05);
+		expect(await hunt()).toContain("village beekeeper");
+		const open = economy.encounter(bear);
+		if (!open) throw new Error("Expected the beekeeper encounter");
+		expect(economy.den(bear).gold).toBe(0);
+		expect(await play("encounter")).toContain(`choice:accept id:${open.id}`);
+		const options = { choice: "accept", id: open.id };
+		expect(await play("encounter", options)).toContain("5 Gold");
+		expect(await play("encounter", options)).toContain("no longer available");
+		expect(economy.inventory(bear)).toEqual([]);
+		expect(economy.den(bear)).toMatchObject({ gold: 5, amber: 0 });
+		expect(await play("purchase", { offer: "jerky" })).toContain("Smoked Jerky");
+		expect(economy.den(bear).gold).toBe(1);
+	});
 
-		// 75 stamina, one point of regen, then 35 from the honey.
-		expect(economy.getUser("guild-1", "user-1").stamina).toBe(100);
+	test("a rare village encounter grants Amber; expired and stale decisions do nothing", async () => {
+		const { hunt, play, advance, economy } = game(0.01);
+		await hunt();
+		const old = economy.encounter(bear);
+		if (!old) throw new Error("Expected an encounter");
+		advance(30);
+		expect(await play("encounter", { choice: "accept", id: old.id })).toContain(
+			"no longer available",
+		);
+		await hunt();
+		const current = economy.encounter(bear);
+		if (!current) throw new Error("Expected a new encounter");
+		expect(await play("encounter", { choice: "accept", id: old.id })).toContain(
+			"no longer available",
+		);
+		expect(await play("encounter", { choice: "accept", id: current.id })).toContain("1 Amber");
+		expect(economy.den(bear)).toMatchObject({ gold: 0, amber: 1, stamina: 60 });
+		expect(await play("purchase", { offer: "amber_lantern" })).toContain("need 2 Amber");
+		advance(5);
+		await hunt();
+		const next = economy.encounter(bear);
+		if (!next) throw new Error("Expected a second active encounter");
+		await play("encounter", { choice: "accept", id: next.id });
+		expect(await play("purchase", { offer: "amber_lantern" })).toContain("Amber Lantern");
+		expect(await play("den")).toContain("Furnishings\n🏮 1 × Amber Lantern");
+		expect(economy.den(bear).amber).toBe(0);
+	});
+
+	test("missing supplies keep the offer open; leaving pays nothing", async () => {
+		const { hunt, play, economy } = game(0.05, 0.1);
+		await hunt();
+		const open = economy.encounter(bear);
+		if (!open) throw new Error("Expected an encounter");
+		expect(await play("encounter", { choice: "accept", id: open.id })).toContain("need 2 × Trout");
+		expect(economy.encounter(bear)).toEqual(open);
+		expect(await play("encounter", { choice: "leave", id: open.id })).toContain(
+			"left the encounter",
+		);
+		expect(economy.encounter(bear)).toBeNull();
+		expect(economy.den(bear)).toMatchObject({ gold: 0, amber: 0 });
+		expect(economy.inventory(bear)).toEqual([{ item: "trout", qty: 1 }]);
 	});
 });

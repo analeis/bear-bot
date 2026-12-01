@@ -1,6 +1,6 @@
 import type { CommandDeps } from "../deps.ts";
 import { COLORS, FOOTER_TEXT, usageFor } from "../theme.ts";
-import type { CommandDefinition, CommandGroup } from "../types.ts";
+import type { CommandContext, CommandDefinition, CommandGroup } from "../types.ts";
 
 const GROUP_TITLES: Record<CommandGroup, string> = {
 	fun: "🐻 Fun",
@@ -34,14 +34,14 @@ export function createHelpCommand(deps: CommandDeps): CommandDefinition {
 						embeds: [
 							{
 								title: "🐻 Unknown command",
-								description: `There is no \`${wanted.trim()}\` command. Try \`${usageFor(ctx.platform, "help")}\`.`,
+								description: `Command not found. Try \`${usageFor(ctx, "help")}\`.`,
 								color: COLORS.error,
 								footer: { text: FOOTER_TEXT },
 							},
 						],
 					};
 				}
-				return { embeds: [describeCommand(definition, ctx.platform)] };
+				return { embeds: [describeCommand(definition, ctx)] };
 			}
 
 			const definitions = registry.list();
@@ -52,8 +52,7 @@ export function createHelpCommand(deps: CommandDeps): CommandDefinition {
 					name: GROUP_TITLES[group],
 					value: inGroup
 						.map(
-							(definition) =>
-								`\`${usageFor(ctx.platform, definition.name)}\` — ${definition.description}`,
+							(definition) => `\`${usageFor(ctx, definition.name)}\` — ${definition.description}`,
 						)
 						.join("\n"),
 					inline: false,
@@ -66,8 +65,8 @@ export function createHelpCommand(deps: CommandDeps): CommandDefinition {
 						title: "🐻 bear-bot commands",
 						description:
 							ctx.platform === "discord"
-								? "Everything is a slash command, as Discord requires."
-								: "Fluxer uses prefix commands, so everything starts with `!bear`.",
+								? "Pick a slash command to get started."
+								: `Run \`${usageFor(ctx, "den")}\` to get started.`,
 						color: COLORS.primary,
 						fields,
 						footer: { text: FOOTER_TEXT },
@@ -80,7 +79,7 @@ export function createHelpCommand(deps: CommandDeps): CommandDefinition {
 
 function describeCommand(
 	definition: CommandDefinition,
-	platform: "discord" | "fluxer",
+	ctx: CommandContext,
 ): {
 	title: string;
 	description: string;
@@ -89,7 +88,7 @@ function describeCommand(
 	footer: { text: string };
 } {
 	const fields: { name: string; value: string; inline?: boolean }[] = [
-		{ name: "Usage", value: `\`${usageFor(platform, definition.name)}\``, inline: true },
+		{ name: "Usage", value: `\`${usageFor(ctx, definition.name)}\``, inline: true },
 		{ name: "Group", value: GROUP_TITLES[definition.group], inline: true },
 	];
 
@@ -108,7 +107,7 @@ function describeCommand(
 	}
 
 	return {
-		title: `🐻 /${definition.name}`,
+		title: `🐻 ${usageFor(ctx, definition.name)}`,
 		description: definition.description,
 		color: COLORS.primary,
 		fields,

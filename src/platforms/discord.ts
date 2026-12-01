@@ -86,7 +86,9 @@ export class DiscordAdapter implements PlatformAdapter {
 
 		this.client.on(Events.InteractionCreate, (interaction) => {
 			if (!interaction.isChatInputCommand()) return;
-			void this.handleInteraction(interaction);
+			void this.handleInteraction(interaction).catch((error) => {
+				this.logger.error("[discord] could not respond to interaction", error);
+			});
 		});
 
 		this.client.on(Events.Error, (error) => {
@@ -134,12 +136,18 @@ export class DiscordAdapter implements PlatformAdapter {
 			);
 
 			if (deferred) {
-				await interaction.editReply({ content: response.content, embeds, files });
+				await interaction.editReply({
+					content: response.content,
+					embeds,
+					files,
+					allowedMentions: { parse: [] },
+				});
 			} else {
 				await interaction.reply({
 					content: response.content,
 					embeds,
 					files,
+					allowedMentions: { parse: [] },
 					flags: response.ephemeral ? MessageFlags.Ephemeral : undefined,
 				});
 			}
@@ -164,7 +172,9 @@ export function toDiscordCommand(definition: CommandDefinition): DiscordCommandP
 	return {
 		name: definition.name,
 		description: definition.description,
-		options: (definition.options ?? []).map(toDiscordOption),
+		options: [...(definition.options ?? [])]
+			.sort((a, b) => Number(Boolean(b.required)) - Number(Boolean(a.required)))
+			.map(toDiscordOption),
 	};
 }
 

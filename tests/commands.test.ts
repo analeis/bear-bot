@@ -21,7 +21,6 @@ describe("command registry", () => {
 
 	test("aliases resolve to the same command", async () => {
 		const { registry } = createHarness();
-		expect(registry.get("bal")?.name).toBe("balance");
 		expect(registry.get("inv")?.name).toBe("inventory");
 	});
 
@@ -35,8 +34,8 @@ describe("command registry", () => {
 
 	test("the help command adapts to the platform", async () => {
 		const { registry } = createHarness();
-		const response = await run(registry, "help", {}, { platform: "fluxer" });
-		expect(describeResponse(response)).toContain("!bear hunt");
+		const response = await run(registry, "help", {}, { platform: "fluxer", prefix: "?" });
+		expect(describeResponse(response)).toContain("?bear hunt");
 	});
 });
 
@@ -63,15 +62,13 @@ describe("discord command registration", () => {
 
 	test("commands are converted to the discord shape", () => {
 		const { registry } = createHarness();
-		const buy = registry.get("buy");
-		if (!buy) throw new Error("buy command is missing");
-
-		const body = toDiscordCommand(buy);
-		expect(body.name).toBe("buy");
-		expect(body.options?.length).toBe(2);
-		expect(body.options?.[0]?.name).toBe("item");
-		expect(body.options?.[0]?.type).toBe(3);
-		expect(body.options?.[1]?.type).toBe(4);
+		const give = registry.get("give");
+		if (!give) throw new Error("give command is missing");
+		expect(toDiscordCommand(give).options.map(({ name, required }) => [name, required])).toEqual([
+			["item", true],
+			["user", true],
+			["amount", false],
+		]);
 	});
 });
 
@@ -87,9 +84,9 @@ describe("fluxer prefix parsing", () => {
 			args: [],
 			namespaceOnly: false,
 		});
-		expect(parseInvocation("!bear buy salmon 2", "!")).toEqual({
-			name: "buy",
-			args: ["salmon", "2"],
+		expect(parseInvocation("!bear trade honey 2", "!")).toEqual({
+			name: "trade",
+			args: ["honey", "2"],
 			namespaceOnly: false,
 		});
 	});
@@ -108,12 +105,17 @@ describe("fluxer prefix parsing", () => {
 
 	test("positional arguments map onto options", () => {
 		const { registry } = createHarness();
-		const buy = registry.get("buy");
-		if (!buy) throw new Error("buy command is missing");
-
-		const options = parseOptions(["salmon", "3"], buy);
-		expect(options.item).toBe("salmon");
-		expect(options.amount).toBe(3);
+		const give = registry.get("give");
+		if (!give) throw new Error("give command is missing");
+		expect(parseOptions(["salmon", "<@123456789>"], give)).toMatchObject({
+			item: "salmon",
+			user: "123456789",
+		});
+		expect(parseOptions(["salmon", "2", "<@123456789>"], give)).toMatchObject({
+			item: "salmon",
+			user: "123456789",
+			amount: 2,
+		});
 	});
 
 	test("free text options capture the rest of the line", () => {
@@ -122,24 +124,35 @@ describe("fluxer prefix parsing", () => {
 		if (!fortune) throw new Error("fortune command is missing");
 
 		const options = parseOptions(["will", "it", "rain", "tomorrow"], fortune);
-		expect(options.question).toBe("will it rain tomorrow");
+		expect(options?.question).toBe("will it rain tomorrow");
 	});
 
 	test("a prefix message runs the command end to end", async () => {
-		const { economy, registry } = createHarness();
-		economy.addCoins("guild-1", "user-1", 500, "test");
-
-		const invocation = parseInvocation("!bear buy salmon 2", "!");
+		const { registry } = createHarness();
+		const overrides = { platform: "fluxer" as const };
+		await run(registry, "daily", {}, overrides);
+		const invocation = parseInvocation("!bear give honey <@123456789>", "!");
 		if (!invocation) throw new Error("invocation was not parsed");
 
 		const definition = registry.get(invocation.name);
 		if (!definition) throw new Error("command was not found");
 
 		const options = parseOptions(invocation.args, definition);
-		const response = await run(registry, definition.name, options, { platform: "fluxer" });
+		if (!options) throw new Error("options were not parsed");
+		const response = await run(registry, definition.name, options, overrides);
 
-		expect(describeResponse(response)).toContain("Purchase complete");
-		expect(economy.getItemQty("guild-1", "user-1", "salmon")).toBe(2);
+		expect(describeResponse(response)).toContain("Gift delivered");
+	});
+
+	test("a fractional limit is rejected before it reaches SQLite", async () => {
+		const { registry } = createHarness();
+		const definition = registry.get("leaderboard");
+		if (!definition) throw new Error("leaderboard command is missing");
+		const options = parseOptions(["1.5"], definition);
+		if (!options) throw new Error("options were not parsed");
+		expect(describeResponse(await run(registry, definition.name, options))).toContain(
+			"Invalid `limit`",
+		);
 	});
 
 	test("user mentions are converted to ids", () => {

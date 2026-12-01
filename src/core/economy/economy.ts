@@ -1,285 +1,291 @@
 import type { Database } from "bun:sqlite";
 import { STAMINA_MAX, STAMINA_REGEN_INTERVAL_MS } from "../../config.ts";
-import type { Item } from "./items.ts";
-import { getItem, RARITY_ORDER } from "./items.ts";
+import { ENCOUNTER_LIFETIME, ENCOUNTERS, rollEncounter } from "./encounters.ts";
+import {
+	BARTER,
+	CURRENCY_NAMES,
+	ITEMS,
+	type ItemId,
+	MARKET,
+	MAX_AMOUNT,
+	type Stack,
+} from "./items.ts";
+import { ACTIVITIES, type Activity, gather } from "./loot.ts";
 
-export interface BearUser {
+export interface Account {
 	scope: string;
 	userId: string;
-	coins: number;
-	stamina: number;
-	staminaUpdatedAt: number;
-	lastHuntAt: number;
-	lastForageAt: number;
-	lastDailyAt: number;
-	hunts: number;
 }
 
-export interface InventoryEntry {
-	item: Item;
-	qty: number;
+interface DenRow {
+	stamina: number;
+	stamina_at: number;
+	hunt_at: number | null;
+	forage_at: number | null;
+	daily_at: number | null;
+	hunts: number;
+	gold: number;
+	amber: number;
+}
+
+export interface Encounter {
+	id: number;
+	kind: string;
+	expires_at: number;
 }
 
 export interface EconomyOptions {
-	staminaMax?: number;
-	staminaRegenIntervalMs?: number;
 	now?: () => number;
+	random?: () => number;
 }
 
-/** Row shape of the `bear_users` table. */
-interface UserRow {
-	coins: number;
-	stamina: number;
-	stamina_updated_at: number;
-	last_hunt_at: number;
-	last_forage_at: number;
-	last_daily_at: number;
-	hunts: number;
+export class EconomyError extends Error {}
+
+const ACTIVITY_COLUMN = { hunt: "hunt_at", forage: "forage_at", daily: "daily_at" } as const;
+
+function validateAmount(amount: number): void {
+	if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_AMOUNT) {
+		throw new EconomyError(`Choose an amount between 1 and ${MAX_AMOUNT}.`);
+	}
 }
 
-/**
- * All bear economy state lives here: wallets, stamina, cooldowns and the
- * item inventory. The implementation is deliberately synchronous so command
- * handlers stay simple and atomic.
- */
 export class Economy {
-	private readonly staminaMax: number;
-	private readonly regenIntervalMs: number;
+	readonly staminaMax = STAMINA_MAX;
 	private readonly now: () => number;
+	private readonly random: () => number;
 
 	constructor(
 		private readonly db: Database,
 		options: EconomyOptions = {},
 	) {
-		this.staminaMax = options.staminaMax ?? STAMINA_MAX;
-		this.regenIntervalMs = options.staminaRegenIntervalMs ?? STAMINA_REGEN_INTERVAL_MS;
 		this.now = options.now ?? Date.now;
+		this.random = options.random ?? Math.random;
 	}
 
-	/** Loads a bear, creating it on first sight. Stamina regenerates lazily. */
-	getUser(scope: string, userId: string): BearUser {
-		const now = this.now();
-		const row = this.findUser(scope, userId) ?? this.createUser(scope, userId, now);
-
-		const { stamina, staminaUpdatedAt } = this.regenerateStamina(
-			scope,
-			userId,
-			row.stamina,
-			row.stamina_updated_at,
-			now,
-		);
-
-		return {
-			scope,
-			userId,
-			coins: row.coins,
-			stamina,
-			staminaUpdatedAt,
-			lastHuntAt: row.last_hunt_at,
-			lastForageAt: row.last_forage_at,
-			lastDailyAt: row.last_daily_at,
-			hunts: row.hunts,
-		};
-	}
-
-	/** Reads a bear without creating it. */
-	private findUser(scope: string, userId: string): UserRow | null {
+	private findDen({ scope, userId }: Account): DenRow | null {
 		return this.db
-			.query(
-				`SELECT coins, stamina, stamina_updated_at, last_hunt_at, last_forage_at, last_daily_at, hunts
-				 FROM bear_users WHERE guild_id = ? AND user_id = ?`,
-			)
-			.get(scope, userId) as UserRow | null;
+			.query<DenRow, [string, string]>("SELECT * FROM dens WHERE scope = ? AND user_id = ?")
+			.get(scope, userId);
 	}
 
-	/** Makes sure a bear exists without loading or regenerating stamina. */
-	private ensureUser(scope: string, userId: string): void {
-		if (!this.findUser(scope, userId)) this.createUser(scope, userId, this.now());
-	}
-
-	/** Creates a bear and returns its row. */
-	private createUser(scope: string, userId: string, now: number): UserRow {
-		this.db
-			.query(
-				`INSERT INTO bear_users (guild_id, user_id, coins, stamina, stamina_updated_at, created_at)
-				 VALUES (?, ?, 0, ?, ?, ?)`,
+	private ensureDen(account: Account, now: number): DenRow {
+		const existing = this.findDen(account);
+		if (existing) return existing;
+		const row = this.db
+			.query<DenRow, [string, string, number, number]>(
+				"INSERT INTO dens (scope, user_id, stamina, stamina_at) VALUES (?, ?, ?, ?) RETURNING *",
 			)
-			.run(scope, userId, this.staminaMax, now, now);
-
-		const row = this.findUser(scope, userId);
-		if (!row) throw new Error("Failed to create bear");
+			.get(account.scope, account.userId, this.staminaMax, now);
+		if (!row) throw new Error("Could not create den");
 		return row;
 	}
 
-	private regenerateStamina(
-		scope: string,
-		userId: string,
-		stamina: number,
-		updatedAt: number,
-		now: number,
-	): { stamina: number; staminaUpdatedAt: number } {
-		// A full bear does not need a write: the regeneration clock is reset
-		// when stamina is actually spent or restored.
-		if (stamina >= this.staminaMax) {
-			return { stamina: this.staminaMax, staminaUpdatedAt: updatedAt };
-		}
+	private staminaAt(den: DenRow, now: number) {
+		const ticks = Math.floor(Math.max(0, now - den.stamina_at) / STAMINA_REGEN_INTERVAL_MS);
+		const stamina = Math.min(this.staminaMax, den.stamina + ticks);
+		return {
+			stamina,
+			clock: stamina === this.staminaMax ? now : den.stamina_at + ticks * STAMINA_REGEN_INTERVAL_MS,
+		};
+	}
 
-		const elapsed = Math.max(0, now - updatedAt);
-		const gained = Math.floor(elapsed / this.regenIntervalMs);
-		if (gained <= 0) return { stamina, staminaUpdatedAt: updatedAt };
+	den(account: Account) {
+		const now = this.now();
+		const den = this.findDen(account);
+		const remaining = (activity: Activity) => {
+			const last = den?.[ACTIVITY_COLUMN[activity]];
+			return last == null ? 0 : Math.max(0, last + ACTIVITIES[activity].cooldown - now);
+		};
+		return {
+			stamina: den ? this.staminaAt(den, now).stamina : this.staminaMax,
+			gold: den?.gold ?? 0,
+			amber: den?.amber ?? 0,
+			hunts: den?.hunts ?? 0,
+			remaining,
+		};
+	}
 
-		const nextStamina = Math.min(this.staminaMax, stamina + gained);
-		const nextUpdatedAt = updatedAt + gained * this.regenIntervalMs;
+	inventory({ scope, userId }: Account): Stack[] {
+		return this.db
+			.query<Stack, [string, string]>(
+				"SELECT item, qty FROM resources WHERE scope = ? AND user_id = ? AND qty > 0 ORDER BY item",
+			)
+			.all(scope, userId);
+	}
+
+	private add({ scope, userId }: Account, { item, qty }: Stack): void {
 		this.db
 			.query(
-				"UPDATE bear_users SET stamina = ?, stamina_updated_at = ? WHERE guild_id = ? AND user_id = ?",
+				`INSERT INTO resources (scope, user_id, item, qty) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (scope, user_id, item) DO UPDATE SET qty = qty + excluded.qty`,
 			)
-			.run(nextStamina, nextUpdatedAt, scope, userId);
-		return { stamina: nextStamina, staminaUpdatedAt: nextUpdatedAt };
+			.run(scope, userId, item, qty);
 	}
 
-	/** Adds (or removes) coins and records the movement in the ledger. */
-	addCoins(scope: string, userId: string, delta: number, reason: string): number {
-		return this.db.transaction(() => this.applyCoins(scope, userId, delta, reason))();
-	}
-
-	private applyCoins(scope: string, userId: string, delta: number, reason: string): number {
-		this.ensureUser(scope, userId);
-		this.db
-			.query("UPDATE bear_users SET coins = MAX(0, coins + ?) WHERE guild_id = ? AND user_id = ?")
-			.run(delta, scope, userId);
-		this.db
+	private take({ scope, userId }: Account, { item, qty }: Stack): void {
+		const result = this.db
 			.query(
-				"INSERT INTO bear_ledger (guild_id, user_id, delta, reason, created_at) VALUES (?, ?, ?, ?, ?)",
+				"UPDATE resources SET qty = qty - ? WHERE scope = ? AND user_id = ? AND item = ? AND qty >= ?",
 			)
-			.run(scope, userId, delta, reason, this.now());
-		const row = this.db
-			.query("SELECT coins FROM bear_users WHERE guild_id = ? AND user_id = ?")
-			.get(scope, userId) as { coins: number };
-		return row.coins;
+			.run(qty, scope, userId, item, qty);
+		if (!result.changes) throw new EconomyError(`You need ${qty} × ${ITEMS[item].name}.`);
 	}
 
-	/** Removes coins, returning false when the bear cannot afford it. */
-	spendCoins(scope: string, userId: string, amount: number, reason: string): boolean {
-		return this.db.transaction(() => {
-			const user = this.getUser(scope, userId);
-			if (user.coins < amount) return false;
-			this.applyCoins(scope, userId, -amount, reason);
-			return true;
-		})();
-	}
-
-	/** Adds items to the inventory. */
-	addItem(scope: string, userId: string, itemId: string, qty: number): void {
-		if (qty <= 0) return;
-		this.ensureUser(scope, userId);
+	private setStamina(account: Account, stamina: number, clock: number): void {
 		this.db
-			.query(
-				`INSERT INTO bear_inventory (guild_id, user_id, item_id, qty) VALUES (?, ?, ?, ?)
-				 ON CONFLICT (guild_id, user_id, item_id) DO UPDATE SET qty = qty + excluded.qty`,
-			)
-			.run(scope, userId, itemId, qty);
+			.query("UPDATE dens SET stamina = ?, stamina_at = ? WHERE scope = ? AND user_id = ?")
+			.run(stamina, clock, account.scope, account.userId);
 	}
 
-	/** Removes items, returning false when the bear does not have enough. */
-	removeItem(scope: string, userId: string, itemId: string, qty: number): boolean {
-		if (qty <= 0) return true;
-		return this.db.transaction(() => {
-			const current = this.getItemQty(scope, userId, itemId);
-			if (current < qty) return false;
+	private spendStamina(account: Account, den: DenRow, cost: number, now: number): number {
+		const { stamina, clock } = this.staminaAt(den, now);
+		if (stamina < cost) throw new EconomyError(`You need ${cost} stamina; you have ${stamina}.`);
+		const remaining = stamina - cost;
+		if (cost > 0) this.setStamina(account, remaining, clock);
+		return remaining;
+	}
+
+	activity(account: Account, activity: Activity) {
+		return this.db
+			.transaction(() => {
+				const now = this.now();
+				const den = this.ensureDen(account, now);
+				const settings = ACTIVITIES[activity];
+				const column = ACTIVITY_COLUMN[activity];
+				const previous = den[column];
+				const wait = previous === null ? 0 : previous + settings.cooldown - now;
+				if (wait > 0) return { wait };
+
+				const stamina = this.spendStamina(account, den, settings.stamina, now);
+				const loot = gather(activity, this.random);
+				for (const stack of loot) this.add(account, stack);
+				this.db
+					.query(`UPDATE dens SET ${column} = ?, hunts = hunts + ? WHERE scope = ? AND user_id = ?`)
+					.run(now, activity === "hunt" ? 1 : 0, account.scope, account.userId);
+				const encounter = activity === "daily" ? undefined : this.maybeOpenEncounter(account, now);
+				return { loot, encounter, stamina };
+			})
+			.immediate();
+	}
+
+	eat(account: Account, item: ItemId): number {
+		return this.db
+			.transaction(() => {
+				const now = this.now();
+				const den = this.ensureDen(account, now);
+				const { stamina, clock } = this.staminaAt(den, now);
+				const food = ITEMS[item];
+				if (food.stamina === 0) throw new EconomyError(`${food.name} isn't food.`);
+				if (stamina === this.staminaMax) throw new EconomyError("Your stamina is already full.");
+				this.take(account, { item, qty: 1 });
+				const next = Math.min(this.staminaMax, stamina + food.stamina);
+				this.setStamina(account, next, clock);
+				return next - stamina;
+			})
+			.immediate();
+	}
+
+	give(account: Account, recipient: string, stack: Stack): void {
+		validateAmount(stack.qty);
+		if (recipient === account.userId) throw new EconomyError("Choose another bear.");
+		this.db
+			.transaction(() => {
+				this.take(account, stack);
+				const target = { scope: account.scope, userId: recipient };
+				this.ensureDen(target, this.now());
+				this.add(target, stack);
+			})
+			.immediate();
+	}
+
+	barter(account: Account, offer: keyof typeof BARTER, qty: number): Stack {
+		validateAmount(qty);
+		const { cost, reward } = BARTER[offer];
+		const received = { item: reward.item, qty: reward.qty * qty };
+		return this.db
+			.transaction(() => {
+				this.take(account, { item: cost.item, qty: cost.qty * qty });
+				this.add(account, received);
+				return received;
+			})
+			.immediate();
+	}
+
+	buy(account: Account, offer: keyof typeof MARKET): Stack {
+		const { currency, price, reward } = MARKET[offer];
+		return this.db
+			.transaction(() => {
+				const result = this.db
+					.query(
+						`UPDATE dens SET ${currency} = ${currency} - ?
+				 WHERE scope = ? AND user_id = ? AND ${currency} >= ?`,
+					)
+					.run(price, account.scope, account.userId, price);
+				if (!result.changes)
+					throw new EconomyError(`You need ${price} ${CURRENCY_NAMES[currency]}.`);
+				this.add(account, reward);
+				return reward;
+			})
+			.immediate();
+	}
+
+	encounter({ scope, userId }: Account, now = this.now()): Encounter | null {
+		return this.db
+			.query<Encounter, [string, string, number]>(
+				"SELECT id, kind, expires_at FROM encounters WHERE scope = ? AND user_id = ? AND expires_at > ?",
+			)
+			.get(scope, userId, now);
+	}
+
+	private maybeOpenEncounter(account: Account, now: number): Encounter | undefined {
+		if (this.encounter(account, now)) return undefined;
+		const kind = rollEncounter(this.random);
+		if (!kind) return undefined;
+		this.db
+			.query("DELETE FROM encounters WHERE scope = ? AND user_id = ?")
+			.run(account.scope, account.userId);
+		return (
 			this.db
-				.query(
-					"UPDATE bear_inventory SET qty = qty - ? WHERE guild_id = ? AND user_id = ? AND item_id = ?",
+				.query<Encounter, [string, string, string, number]>(
+					`INSERT INTO encounters (scope, user_id, kind, expires_at) VALUES (?, ?, ?, ?)
+			 RETURNING id, kind, expires_at`,
 				)
-				.run(qty, scope, userId, itemId);
-			return true;
-		})();
+				.get(account.scope, account.userId, kind, now + ENCOUNTER_LIFETIME) ?? undefined
+		);
 	}
 
-	getItemQty(scope: string, userId: string, itemId: string): number {
-		const row = this.db
-			.query("SELECT qty FROM bear_inventory WHERE guild_id = ? AND user_id = ? AND item_id = ?")
-			.get(scope, userId, itemId) as { qty: number } | null;
-		return row?.qty ?? 0;
+	resolveEncounter(account: Account, id: number, choice: "accept" | "leave") {
+		return this.db
+			.transaction(() => {
+				const now = this.now();
+				const encounter = this.encounter(account, now);
+				if (!encounter || encounter.id !== id)
+					throw new EconomyError("That encounter is no longer available.");
+				const event = ENCOUNTERS[encounter.kind];
+				if (!event) throw new Error(`Unknown encounter: ${encounter.kind}`);
+
+				if (choice === "accept") {
+					if (event.cost) this.take(account, event.cost);
+					if (event.stamina) {
+						this.spendStamina(account, this.ensureDen(account, now), event.stamina, now);
+					}
+					this.db
+						.query(
+							`UPDATE dens SET ${event.currency} = ${event.currency} + ? WHERE scope = ? AND user_id = ?`,
+						)
+						.run(event.reward, account.scope, account.userId);
+				}
+				this.db.query("DELETE FROM encounters WHERE id = ?").run(id);
+				return event;
+			})
+			.immediate();
 	}
 
-	/** Full inventory, sorted by rarity then name. */
-	inventory(scope: string, userId: string): InventoryEntry[] {
-		const rows = this.db
-			.query(
-				`SELECT item_id, qty FROM bear_inventory
-				 WHERE guild_id = ? AND user_id = ? AND qty > 0`,
+	leaderboard(scope: string, limit: number) {
+		return this.db
+			.query<{ user_id: string; hunts: number }, [string, number]>(
+				"SELECT user_id, hunts FROM dens WHERE scope = ? AND hunts > 0 ORDER BY hunts DESC, user_id LIMIT ?",
 			)
-			.all(scope, userId) as { item_id: string; qty: number }[];
-
-		const entries: InventoryEntry[] = [];
-		for (const row of rows) {
-			const item = getItem(row.item_id);
-			if (item) entries.push({ item, qty: row.qty });
-		}
-
-		entries.sort((a, b) => {
-			// Rarest first.
-			const rarity = RARITY_ORDER[b.item.rarity] - RARITY_ORDER[a.item.rarity];
-			return rarity !== 0 ? rarity : a.item.name.localeCompare(b.item.name);
-		});
-		return entries;
-	}
-
-	/** Spends stamina, returning false when there is not enough. */
-	spendStamina(scope: string, userId: string, amount: number): boolean {
-		return this.db.transaction(() => {
-			const user = this.getUser(scope, userId);
-			if (user.stamina < amount) return false;
-			this.db
-				.query(
-					`UPDATE bear_users SET stamina = stamina - ?, stamina_updated_at = ?
-					 WHERE guild_id = ? AND user_id = ?`,
-				)
-				.run(amount, this.now(), scope, userId);
-			return true;
-		})();
-	}
-
-	/** Restores stamina (capped at the maximum). */
-	restoreStamina(scope: string, userId: string, amount: number): number {
-		return this.db.transaction(() => {
-			const user = this.getUser(scope, userId);
-			const next = Math.min(this.staminaMax, user.stamina + amount);
-			this.db
-				.query(
-					`UPDATE bear_users SET stamina = ?, stamina_updated_at = ?
-					 WHERE guild_id = ? AND user_id = ?`,
-				)
-				.run(next, this.now(), scope, userId);
-			return next;
-		})();
-	}
-
-	/** Records the time of the last activity of a given kind. */
-	markActivity(scope: string, userId: string, kind: "hunt" | "forage" | "daily"): void {
-		const column =
-			kind === "hunt" ? "last_hunt_at" : kind === "forage" ? "last_forage_at" : "last_daily_at";
-		this.db
-			.query(`UPDATE bear_users SET ${column} = ? WHERE guild_id = ? AND user_id = ?`)
-			.run(this.now(), scope, userId);
-	}
-
-	/** Increments the lifetime hunt counter. */
-	incrementHunts(scope: string, userId: string): void {
-		this.db
-			.query("UPDATE bear_users SET hunts = hunts + 1 WHERE guild_id = ? AND user_id = ?")
-			.run(scope, userId);
-	}
-
-	/** Richest bears in a scope. */
-	leaderboard(scope: string, limit: number): { userId: string; coins: number; hunts: number }[] {
-		const rows = this.db
-			.query(
-				`SELECT user_id, coins, hunts FROM bear_users
-				 WHERE guild_id = ? ORDER BY coins DESC, hunts ASC LIMIT ?`,
-			)
-			.all(scope, limit) as { user_id: string; coins: number; hunts: number }[];
-		return rows.map((row) => ({ userId: row.user_id, coins: row.coins, hunts: row.hunts }));
+			.all(scope, limit);
 	}
 }

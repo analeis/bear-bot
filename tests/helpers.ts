@@ -1,12 +1,12 @@
 import { createCommands } from "../src/core/commands/index.ts";
-import { Economy } from "../src/core/economy/economy.ts";
+import { Economy, type EconomyOptions } from "../src/core/economy/economy.ts";
 import { GifService } from "../src/core/gif/service.ts";
 import { CommandRegistry } from "../src/core/registry.ts";
 import type { CommandContext, CommandResponse } from "../src/core/types.ts";
 import { openDatabase } from "../src/db/index.ts";
 
 /** Builds a registry backed by an in-memory database. */
-export function createHarness(options: { now?: () => number } = {}) {
+export function createHarness(options: EconomyOptions = {}) {
 	const db = openDatabase(":memory:");
 	const economy = new Economy(db, options);
 	const gif = new GifService({

@@ -1,77 +1,43 @@
-/** Weighted loot tables for hunting and foraging. */
+import type { ItemId, Stack } from "./items.ts";
 
-import type { Item, ItemSource } from "./items.ts";
-import { itemsForSource } from "./items.ts";
+export const ACTIVITIES = {
+	hunt: { stamina: 25, cooldown: 5 * 60_000 },
+	forage: { stamina: 10, cooldown: 10 * 60_000 },
+	daily: { stamina: 0, cooldown: 24 * 60 * 60_000 },
+};
 
-export interface Loot {
-	item: Item;
-	qty: number;
-}
+export type Activity = keyof typeof ACTIVITIES;
 
-export interface LootBundle {
-	items: Loot[];
-	coins: number;
-}
+const POOLS: Record<Exclude<Activity, "daily">, readonly (readonly [ItemId, number])[]> = {
+	hunt: [
+		["trout", 56],
+		["salmon", 30],
+		["venison", 13],
+		["golden_fish", 1],
+	],
+	forage: [
+		["berries", 36],
+		["acorn", 34],
+		["mushrooms", 20],
+		["honey", 9],
+		["honeycomb", 1],
+	],
+};
 
-const QUANTITY_BY_RARITY = {
-	common: [1, 3],
-	uncommon: [1, 2],
-	rare: [1, 1],
-	legendary: [1, 1],
-} as const;
+export function gather(activity: Activity, random: () => number): Stack[] {
+	if (activity === "daily")
+		return [
+			{ item: "berries", qty: 3 },
+			{ item: "honey", qty: 1 },
+		];
 
-/** Picks a single item from a source pool using its weight. */
-export function rollItem(source: ItemSource, rng: () => number = Math.random): Item | undefined {
-	const pool = itemsForSource(source);
-	if (pool.length === 0) return undefined;
-
-	const total = pool.reduce((sum, item) => sum + item.weight, 0);
-	let roll = rng() * total;
-
-	for (const item of pool) {
-		roll -= item.weight;
-		if (roll <= 0) return item;
+	let roll = random() * 100;
+	for (const [item, weight] of POOLS[activity]) {
+		roll -= weight;
+		if (roll < 0) {
+			const qty = weight === 1 ? 1 : 1 + Math.floor(random() * 3);
+			return [{ item, qty }];
+		}
 	}
-	return pool[pool.length - 1];
-}
-
-/** Rolls an item plus a quantity. */
-export function rollLoot(source: ItemSource, rng: () => number = Math.random): Loot | undefined {
-	const item = rollItem(source, rng);
-	if (!item) return undefined;
-	const [min, max] = QUANTITY_BY_RARITY[item.rarity];
-	const span = max - min + 1;
-	const qty = min + Math.floor(rng() * span);
-	return { item, qty };
-}
-
-/** Small chance of stumbling over loose coins. */
-export function rollCoins(rng: () => number = Math.random): number {
-	if (rng() > 0.45) return 0;
-	const amount = 5 + Math.floor(rng() * 21);
-	return amount;
-}
-
-/** A hunt result: one or two items plus optional coins. */
-export function rollHunt(rng: () => number = Math.random): LootBundle {
-	const items: Loot[] = [];
-	const first = rollLoot("hunt", rng);
-	if (first) items.push(first);
-	if (rng() < 0.35) {
-		const second = rollLoot("hunt", rng);
-		if (second) items.push(second);
-	}
-	return { items, coins: rollCoins(rng) };
-}
-
-/** A foraging result: always something edible, usually small. */
-export function rollForage(rng: () => number = Math.random): LootBundle {
-	const items: Loot[] = [];
-	const first = rollLoot("forage", rng);
-	if (first) items.push(first);
-	if (rng() < 0.25) {
-		const second = rollLoot("forage", rng);
-		if (second) items.push(second);
-	}
-	return { items, coins: rollCoins(rng) * 0.5 };
+	throw new Error(`Invalid loot roll for ${activity}`);
 }

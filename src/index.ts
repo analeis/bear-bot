@@ -13,6 +13,11 @@ import type { PlatformAdapter } from "./platforms/types.ts";
 const config = loadConfig();
 const logger = createLogger(config.logLevel);
 
+if (!config.discord.token && !config.fluxer.token) {
+	logger.error("bear-bot needs DISCORD_TOKEN and/or FLUXER_TOKEN.");
+	process.exit(1);
+}
+
 const database = openDatabase(config.databasePath);
 const economy = new Economy(database);
 const gif = new GifService({
@@ -33,44 +38,17 @@ const deps = {
 		return registry;
 	},
 };
-registry = new CommandRegistry(createCommands(deps));
+registry = new CommandRegistry(createCommands(deps), logger);
 
 const adapters: PlatformAdapter[] = [];
 if (config.discord.token) adapters.push(new DiscordAdapter(config.discord, registry, logger));
 if (config.fluxer.token) adapters.push(new FluxerAdapter(config.fluxer, registry, logger));
 
-if (adapters.length === 0) {
-	logger.error(
-		"bear-bot needs at least one platform token. Set DISCORD_TOKEN and/or FLUXER_TOKEN.",
-	);
-	process.exit(1);
-}
-
-for (const adapter of adapters) {
-	try {
-		await adapter.registerCommands();
-	} catch (error) {
-		// A failing registration should not take the other platform down.
-		logger.error(`could not register commands for ${adapter.name}:`, error);
-	}
-}
-
-for (const adapter of adapters) {
-	try {
-		await adapter.start();
-	} catch (error) {
-		logger.error(`could not start the ${adapter.name} adapter:`, error);
-		process.exit(1);
-	}
-}
-
-logger.info("bear-bot is awake. Time to be a bear.");
-
 let shuttingDown = false;
-const shutdown = async (signal: string) => {
+const shutdown = async (reason: string, exitCode = 0) => {
 	if (shuttingDown) return;
 	shuttingDown = true;
-	logger.info(`bear-bot got ${signal}, heading into the den.`);
+	logger.info(`Stopping bear-bot: ${reason}`);
 	for (const adapter of adapters) {
 		try {
 			await adapter.stop();
@@ -79,8 +57,25 @@ const shutdown = async (signal: string) => {
 		}
 	}
 	database.close();
-	process.exit(0);
+	process.exit(exitCode);
 };
 
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+const results = await Promise.all(
+	adapters.map(async (adapter) => {
+		try {
+			await adapter.registerCommands();
+			if (shuttingDown) return false;
+			await adapter.start();
+			logger.info(`[${adapter.name}] adapter started`);
+			return true;
+		} catch (error) {
+			logger.error(`[${adapter.name}] startup failed`, error);
+			return false;
+		}
+	}),
+);
+
+if (!results.some(Boolean)) await shutdown("no platform started", 1);

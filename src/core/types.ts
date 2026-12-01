@@ -95,6 +95,7 @@ export interface CommandUser {
 export interface CommandContext {
 	/** Platform the command was invoked on. */
 	platform: PlatformName;
+	prefix?: string;
 	/** Name of the command being invoked. */
 	command: string;
 	/** Invoking user. */

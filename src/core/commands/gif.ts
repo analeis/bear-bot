@@ -37,7 +37,7 @@ export function createGifCommand(deps: CommandDeps): CommandDefinition {
 			}
 
 			const embed = {
-				title: `🐻 ${result.title ?? `${query} GIF`}`,
+				title: `🐻 ${result.title ?? `${query} GIF`}`.slice(0, 256),
 				description: `Requested by <@${ctx.user.id}>`,
 				color: COLORS.primary,
 				image: { url: result.url },
@@ -45,7 +45,6 @@ export function createGifCommand(deps: CommandDeps): CommandDefinition {
 			};
 
 			return {
-				content: `[${query} GIF](${result.url})`,
 				embeds: [embed],
 			};
 		},

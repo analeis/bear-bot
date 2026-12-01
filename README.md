@@ -1,204 +1,101 @@
-# 🐻 bear-bot
+# bear-bot
 
-A bear themed chat bot that runs on **Discord** and **Fluxer** from a single
-codebase, written in TypeScript on Bun.
+A bear-themed Discord and Fluxer bot written in TypeScript on Bun. Hunt for fish,
+forage in the woods, and trade what you find. Facts, jokes, fortunes, and GIFs are
+available too.
 
-Bear-bot is a cat-bot for bears: it tells bear facts, bear jokes and bear GIFs,
-and it runs a small economy where bears hunt, forage, trade, and hoard
-honey.
+## Getting started
 
+```sh
+bun install --frozen-lockfile
+cp .env.example .env
+# Set DISCORD_TOKEN, FLUXER_TOKEN, or both in .env.
+bun run start
 ```
-/hunt     →  You catch 2x Salmon and 14 BC
-/gif      →  🐻 bear GIF
-/shop     →  🪙 The bear market
-```
 
-## Highlights
+Discord registers slash commands on startup. Set `DISCORD_GUILD_ID` to register
+them in a test server. Fluxer uses prefix commands such as `!bear hunt` or `!hunt`;
+`FLUXER_PREFIX` replaces the `!`. The bot can serve both platforms in one process.
 
-- **One command registry, two platforms.** Commands are declared once in
-  `src/core/commands` and are exposed as real Discord application commands
-  (slash commands, as Discord's policy requires) and as Fluxer prefix
-  commands.
-- **Slash commands on Discord.** No message content intent, no prefix
-  commands, no privileged intents.
-- **A real economy.** Coins, stamina, cooldowns, a food catalogue, a market,
-  trading between bears and a daily reward, all persisted in SQLite.
-- **Self contained.** One SQLite file, no external services. A GIF backend is
-  used when configured, otherwise a keyless fallback keeps `/gif` working.
-- **Deployable anywhere.** Dockerfile, compose file and a Nix flake are
-  included.
+SQLite stores an independent economy for each platform and server. Direct messages
+use a separate economy on each platform. The default database is `data/bear-bot.db`;
+see [`.env.example`](.env.example) for other settings.
 
 ## Commands
 
-| Command                        | Group   | What it does                                               |
-| ------------------------------ | ------- | ---------------------------------------------------------- |
-| `/fact`                        | fun     | A random fact about bears                                  |
-| `/joke`                        | fun     | A bear joke                                                |
-| `/fortune [question]`          | fun     | The oracle bear answers                                    |
-| `/gif [query]`                 | fun     | Fetches a bear GIF (defaults to `bear`)                    |
-| `/help [command]`              | fun     | Command list, or details for one command                   |
-| `/balance`                     | economy | Coins, stamina and hunt count                              |
-| `/hunt`                        | economy | Hunt for fish and meat (25 stamina, 5 min cooldown)        |
-| `/forage`                      | economy | Gather berries and mushrooms (10 stamina, 10 min cooldown) |
-| `/inventory`                   | economy | What you are carrying                                      |
-| `/shop [item]`                 | economy | The market prices                                          |
-| `/buy <item> [amount]`         | economy | Buy food                                                   |
-| `/sell <item> [amount]`        | economy | Sell food                                                  |
-| `/give <item> [amount] <user>` | economy | Gift food to another bear                                  |
-| `/eat <item>`                  | economy | Eat food to restore stamina                                |
-| `/daily`                       | economy | Daily reward (24 h cooldown)                               |
-| `/leaderboard [limit]`         | economy | The richest bears in the server                            |
+| Discord                                       | What it does                                                                           |
+| --------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `/hunt`                                       | Catch fish and other game; costs 25 stamina with a five-minute cooldown                |
+| `/forage`                                     | Find berries, acorns, mushrooms, or honey; costs 10 stamina with a ten-minute cooldown |
+| `/daily`                                      | Collect berries and honey every 24 hours                                               |
+| `/den`                                        | Check stamina, currencies, cooldowns, encounters, and furnishings                      |
+| `/inventory`                                  | List resources and collectibles                                                        |
+| `/eat item:honey`                             | Eat an item to restore stamina                                                         |
+| `/give item:trout user:@friend amount:2`      | Give resources or collectibles to another bear                                         |
+| `/shop`                                       | List woodland barter and human market offers                                           |
+| `/trade offer:honey amount:1`                 | Swap two trout for one honey; `amount` is the number of exchanges                      |
+| `/encounter`                                  | View the current human encounter and how to accept or leave                            |
+| `/purchase offer:jerky`                       | Spend Gold or Amber on a human market offer                                            |
+| `/leaderboard`                                | Rank bears by completed hunts                                                          |
+| `/fact`, `/joke`, `/fortune`, `/gif`, `/help` | Fun commands and help                                                                  |
 
-On Fluxer the same commands are reachable as `!bear hunt`, `!bear buy salmon 2`
-and so on. `!hunt` without the namespace also works.
+On Fluxer, arguments go after the command: `!bear trade honey 2`,
+`!bear give trout @friend 2`, or `!bear encounter accept 42`. Run `!bear help`
+to see the command list.
 
-### The economy
+### Gold and Amber
 
-Bears earn **Bear Coins (BC)** and spend them on food. Every bear has 100
-stamina that regenerates over time; hunting and foraging cost stamina, and
-eating food restores it.
+Woodland barter uses the same resources you gather, eat, and gift. Hunts and
+foraging can also uncover an optional encounter with a human character, but
+gathering and daily supplies never award currency directly.
 
-| Item                | Buy | Sell | Stamina | Rarity    |
-| ------------------- | --- | ---- | ------- | --------- |
-| 🌰 Acorn            | 10  | 5    | 5       | common    |
-| 🫐 Wild Berries     | 20  | 11   | 10      | common    |
-| 🍄 Forest Mushrooms | 30  | 18   | 15      | common    |
-| 🐠 Trout            | 35  | 20   | 15      | common    |
-| 🐟 Salmon           | 45  | 28   | 20      | common    |
-| 🍯 Honey            | 60  | 40   | 35      | uncommon  |
-| 🥩 Venison          | 90  | 60   | 45      | uncommon  |
-| 🍯 Honeycomb        | 120 | 85   | 50      | rare      |
-| 🍖 Bear Jerky       | 150 | 100  | 60      | rare      |
-| 🐾 Bear Paw Charm   | 200 | 140  | –       | rare      |
-| 🐡 Golden Fish      | 400 | 300  | 80      | legendary |
-| 🐾 Golden Paw Print | 800 | 600  | –       | legendary |
+- **Gold** comes from encounters such as trading fish with the village beekeeper
+  or helping a ranger. Spend it on smoked jerky, charms, and den goods.
+- **Amber** is the rarer currency. Help with a village encounter to earn it, then
+  spend it on collectibles such as the Amber Lantern. There are no real-money
+  purchases.
 
-Each server has its own economy; DMs use a separate scope.
+When you have no active offer, each successful hunt or forage has a 20% chance
+of opening a Gold encounter and a 2% chance of opening an Amber encounter.
+You can have one encounter open at a time. Each offer expires after 30 minutes.
+Use the number shown by `/encounter` when accepting or leaving. If you can't
+afford its cost, the offer stays open until it expires or you leave.
 
-## Platform support
-
-| Platform | Command style   | Notes                                                                                                                                                                                                            |
-| -------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Discord  | Slash commands  | Real application commands, registered on startup. Set `DISCORD_GUILD_ID` to register them to one guild while developing.                                                                                         |
-| Fluxer   | Prefix commands | Fluxer's API has no interaction (slash command) endpoints yet, so the same command definitions are exposed as `!bear <command>`. When Fluxer ships interactions, only `src/platforms/fluxer.ts` needs to change. |
-
-Both platforms can run at the same time from one process; each is enabled by
-setting its token.
-
-## Setup
-
-```bash
-bun install
-cp .env.example .env   # then fill in the tokens you need
-bun run dev            # start the bot with file watching
-```
-
-Only one of `DISCORD_TOKEN` and `FLUXER_TOKEN` is required — bear-bot starts
-whichever platforms it has credentials for.
-
-### Environment
-
-| Variable                    | Default              | Meaning                                    |
-| --------------------------- | -------------------- | ------------------------------------------ |
-| `DISCORD_TOKEN`             | –                    | Discord bot token                          |
-| `DISCORD_APPLICATION_ID`    | looked up            | Discord application id                     |
-| `DISCORD_GUILD_ID`          | –                    | Register commands to this guild only (dev) |
-| `FLUXER_TOKEN`              | –                    | Fluxer bot token                           |
-| `FLUXER_PREFIX`             | `!`                  | Prefix for Fluxer commands                 |
-| `FLUXER_API_URL`            | hosted               | Self-hosted Fluxer instance                |
-| `DATABASE_PATH`             | `./data/bear-bot.db` | SQLite file                                |
-| `KLIPY_APP_KEY`             | –                    | Klipy GIF API key                          |
-| `TENOR_API_KEY`             | –                    | Tenor GIF API key                          |
-| `GIPHY_API_KEY`             | –                    | Giphy GIF API key                          |
-| `GIF_CUSTOMER_ID`           | `bear-bot`           | Customer id passed to the GIF APIs         |
-| `STAMINA_MAX`               | `100`                | Maximum stamina                            |
-| `STAMINA_REGEN_INTERVAL_MS` | `60000`              | Milliseconds per stamina point             |
-| `LOG_LEVEL`                 | `info`               | `debug`, `info`, `warn` or `error`         |
-
-Without a GIF API key, `/gif` falls back to a keyless Giphy search, so the
-command works out of the box.
+`/gif` uses any configured provider keys, with a keyless Giphy fallback.
 
 ## Deployment
 
 ### Docker
 
-```bash
+```sh
 docker compose up -d --build
 ```
 
-The compose file reads `.env` and keeps the SQLite database in the
-`bear-bot-data` volume.
+[`compose.yml`](compose.yml) reads `.env` and mounts a named volume for SQLite.
 
 ### Nix
 
-```bash
-nix develop            # dev shell with bun, biome and node
-nix run .              # run the bot from the working tree
-nix build .#bear-bot   # build a single self contained binary
+```sh
+nix develop
+bun install --frozen-lockfile
+bun run start
 ```
 
-The first `nix build` needs the dependency hash: Nix will report a hash
-mismatch and print the correct value, which you paste into `bunDepsHash` in
-`flake.nix`.
+Use `nix build .#bear-bot` to package the bot, or `nix run .` to run it with
+the configuration and database relative to your working directory.
+The flake supports Linux on x86-64 and ARM64, and macOS on Apple Silicon.
+If a change to `bun.lock` alters the production dependency tree, update the
+fixed-output hash in `flake.nix` to the value reported by `nix build`.
 
 ## Development
 
-```bash
-bun run typecheck   # tsc via bun check
-bun run lint        # biome check --write
-bun run format      # biome format --write
-bun test            # unit tests
+```sh
+bun run dev
+bun run typecheck
+bun run lint:check
+bun test
 ```
 
-`bun run lint` rewrites files, `bun run lint:check` only reports problems and
-is what CI uses.
-
-### Continuous integration
-
-`.github/workflows/ci.yml` runs on every push and pull request:
-
-- **check** — `bun install --frozen-lockfile`, typecheck, `biome ci` and the
-  unit tests.
-- **docker** — builds the image, so a broken `Dockerfile` fails the build
-  instead of the deploy.
-
-CI tracks the latest Bun release rather than pinning a version; the committed
-`bun.lock` keeps every job on the same dependency tree.
-
-The Nix flake is not part of CI: its dependency hash has to be filled in once
-(see above) and a build job would fail on a fresh checkout until that
-happens. Dependabot keeps Bun, GitHub Actions and the Docker base image up to
-date.
-
-### Layout
-
-```
-src/
-  index.ts              entry point, wires platforms and services together
-  config.ts             environment configuration
-  core/
-    types.ts            shared command and embed types
-    registry.ts         command registry and dispatch
-    theme.ts            colours, formatting helpers
-    logger.ts           leveled logger
-    commands/           the commands themselves
-      fun.ts            fact, joke, fortune
-      gif.ts            gif
-      help.ts           help
-      item-lookup.ts    item name resolution shared by the economy commands
-      economy/          balance, daily, leaderboard, hunt, forage,
-                        inventory, eat, shop, buy, sell, give
-    economy/            item catalogue, loot tables, economy engine
-    content/            bear facts and jokes
-    gif/                GIF providers
-  db/                   SQLite schema and connection
-  platforms/
-    discord.ts          Discord slash command adapter
-    fluxer.ts           Fluxer prefix command adapter
-tests/                  unit tests
-```
-
-Platform adapters translate native payloads (Discord interactions, Fluxer
-messages) into a shared `CommandContext`, and shared embeds back into the
-platform's own format. Nothing under `src/core` imports Discord or Fluxer
-code, which is what keeps the bot portable.
+Commands and economy rules live under `src/core`; the Discord and Fluxer adapters
+translate platform events and replies in `src/platforms`. CI checks the lockfile,
+types, lint, and tests, and builds the Docker image.

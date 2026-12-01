@@ -50,7 +50,9 @@ export class FluxerAdapter implements PlatformAdapter {
 		});
 
 		this.client.on(Events.MessageCreate, (message) => {
-			void this.handleMessage(message);
+			void this.handleMessage(message).catch((error) => {
+				this.logger.error("[fluxer] could not respond to message", error);
+			});
 		});
 
 		this.client.on(Events.Error, (error) => {
@@ -78,7 +80,7 @@ export class FluxerAdapter implements PlatformAdapter {
 				embeds: [
 					{
 						title: "🐻 bear-bot",
-						description: "Say `!bear help` to see every command.",
+						description: `Say \`${this.config.prefix}bear help\` to see every command.`,
 						color: COLORS.primary,
 						footer: { text: FOOTER_TEXT },
 					},
@@ -102,8 +104,18 @@ export class FluxerAdapter implements PlatformAdapter {
 			return;
 		}
 
+		const options = parseOptions(args, definition);
+		if (!options) {
+			await this.reply(
+				message,
+				`Too many arguments. Try \`${this.config.prefix}bear help ${definition.name}\`.`,
+			);
+			return;
+		}
+
 		const ctx: CommandContext = {
 			platform: "fluxer",
+			prefix: this.config.prefix,
 			command: definition.name,
 			user: {
 				id: message.author.id,
@@ -111,7 +123,7 @@ export class FluxerAdapter implements PlatformAdapter {
 			},
 			guildId: message.guildId ?? undefined,
 			channelId: message.channelId,
-			options: parseOptions(args, definition),
+			options,
 			raw: message,
 		};
 
@@ -142,7 +154,11 @@ export class FluxerAdapter implements PlatformAdapter {
 
 	private async reply(message: Message, payload: Parameters<Message["reply"]>[0]): Promise<void> {
 		try {
-			await message.reply(payload);
+			await message.reply(
+				typeof payload === "string"
+					? { content: payload, allowedMentions: { parse: [], repliedUser: false } }
+					: { ...payload, allowedMentions: { parse: [], repliedUser: false } },
+			);
 		} catch (error) {
 			this.logger.error("failed to reply:", error);
 		}
@@ -182,10 +198,21 @@ export function parseInvocation(
 export function parseOptions(
 	args: string[],
 	definition: CommandDefinition,
-): Record<string, OptionValue | undefined> {
+): Record<string, OptionValue | undefined> | null {
 	const values: Record<string, OptionValue | undefined> = {};
 	const options = definition.options ?? [];
 	let index = 0;
+
+	// Continue accepting `give item amount @user` alongside `give item @user [amount]`.
+	if (
+		definition.name === "give" &&
+		args.length === 3 &&
+		/^\d+$/.test(args[1] ?? "") &&
+		args[2]?.startsWith("<@")
+	) {
+		const [item, amount, user] = args;
+		if (item && amount && user) args = [item, user, amount];
+	}
 
 	for (const option of options) {
 		switch (option.type) {
@@ -205,15 +232,17 @@ export function parseOptions(
 				const raw = args[index];
 				index += 1;
 				const id = extractUserId(raw);
-				if (id) values[option.name] = id;
+				values[option.name] = id ?? (raw === undefined ? undefined : false);
 				break;
 			}
 			case "integer":
 			case "number": {
 				const raw = args[index];
 				index += 1;
-				const parsed = Number(raw);
-				if (raw !== undefined && Number.isFinite(parsed)) values[option.name] = parsed;
+				if (raw !== undefined) {
+					const pattern = option.type === "integer" ? /^-?\d+$/ : /^-?\d+(\.\d+)?$/;
+					values[option.name] = pattern.test(raw) ? Number(raw) : raw;
+				}
 				break;
 			}
 			case "boolean": {
@@ -224,15 +253,16 @@ export function parseOptions(
 				} else if (raw === "false" || raw === "no" || raw === "0") {
 					values[option.name] = false;
 					index += 1;
-				} else {
-					values[option.name] = false;
+				} else if (raw !== undefined) {
+					values[option.name] = raw;
+					index += 1;
 				}
 				break;
 			}
 		}
 	}
 
-	return values;
+	return index < args.length ? null : values;
 }
 
 /** Extracts a user id from `<@123>`, `<@!123>` or a raw id. */

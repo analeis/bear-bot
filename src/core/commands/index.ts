@@ -1,10 +1,10 @@
 import type { CommandDeps } from "../deps.ts";
 import type { CommandDefinition } from "../types.ts";
-import { createGiveCommand } from "./economy/give.ts";
-import { createHuntCommands } from "./economy/hunt.ts";
+import { createActivityCommands } from "./economy/activities.ts";
+import { createDenCommands } from "./economy/den.ts";
+import { createEncounterCommand } from "./economy/encounter.ts";
 import { createInventoryCommands } from "./economy/inventory.ts";
 import { createShopCommands } from "./economy/shop.ts";
-import { createWalletCommands } from "./economy/wallet.ts";
 import { createFunCommands } from "./fun.ts";
 import { createGifCommand } from "./gif.ts";
 import { createHelpCommand } from "./help.ts";
@@ -18,10 +18,10 @@ export function createCommands(deps: CommandDeps): CommandDefinition[] {
 		...createFunCommands(deps),
 		createGifCommand(deps),
 		createHelpCommand(deps),
-		...createWalletCommands(deps),
-		...createHuntCommands(deps),
+		...createDenCommands(deps),
+		...createActivityCommands(deps),
 		...createInventoryCommands(deps),
 		...createShopCommands(deps),
-		...createGiveCommand(deps),
+		createEncounterCommand(deps),
 	];
 }

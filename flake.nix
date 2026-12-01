@@ -1,114 +1,60 @@
 {
-	description = "bear-bot — a bear themed chat bot for Discord and Fluxer";
+  description = "bear-bot for Discord and Fluxer";
 
-	inputs = {
-		nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-	};
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/e713fda5ec9fad59317d86214b1ee646a11896ea";
 
-	outputs =
-		{ self, nixpkgs }:
-		let
-			systems = [
-				"x86_64-linux"
-				"aarch64-linux"
-				"x86_64-darwin"
-				"aarch64-darwin"
-			];
-			forAllSystems = fn: nixpkgs.lib.genAttrs systems (system: fn nixpkgs.legacyPackages.${system});
+  outputs =
+    { nixpkgs, ... }:
+    let
+      eachSystem = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+    in
+    {
+      devShells = eachSystem (system: {
+        default = nixpkgs.legacyPackages.${system}.mkShell {
+          packages = [ nixpkgs.legacyPackages.${system}.bun ];
+        };
+      });
 
-			version = "0.1.0";
+      packages = eachSystem (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          dependencies = pkgs.runCommand "bear-bot-node-modules" {
+            nativeBuildInputs = [ pkgs.bun ];
+            SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+            outputHashMode = "recursive";
+            # Update when the production dependencies in bun.lock change.
+            outputHash = "sha256-DYc1PveEx1x/0z7Z+VTdOp2Z5rhkWl7B1wFuPVc8u+k=";
+          } ''
+            export HOME="$TMPDIR"
+            cp ${./package.json} package.json
+            cp ${./bun.lock} bun.lock
+            # Runtime dependencies are JavaScript; select the same tree on all systems.
+            bun install --frozen-lockfile --production --ignore-scripts --backend copyfile --os linux --cpu x64
+            cp -R node_modules "$out"
+          '';
+          bear-bot = pkgs.runCommand "bear-bot" {
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            meta.mainProgram = "bear-bot";
+          } ''
+            mkdir -p "$out/lib/bear-bot" "$out/bin"
+            cp -R ${./src} "$out/lib/bear-bot/src"
+            # Bun resolves nested imports relative to the real node_modules path.
+            cp -R ${dependencies} "$out/lib/bear-bot/node_modules"
+            makeWrapper ${pkgs.lib.getExe pkgs.bun} "$out/bin/bear-bot" \
+              --add-flags "$out/lib/bear-bot/src/index.ts"
+          '';
+        in
+        {
+          inherit bear-bot;
+          default = bear-bot;
+        }
+      );
 
-			# The dependencies are fetched by bun itself. The hash below is a
-			# placeholder: the first `nix build .#bear-bot` fails with a hash
-			# mismatch and prints the correct value. Paste that value here to
-			# make the build reproducible.
-			bunDepsHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-		in
-		{
-			devShells = forAllSystems (pkgs: {
-				default = pkgs.mkShell {
-					name = "bear-bot-dev";
-					packages = with pkgs; [
-						bun
-						biome
-						nodejs
-					];
-					shellHook = ''
-						if [ ! -d node_modules ]; then
-							echo "🐻 Installing dependencies with bun..."
-							bun install
-						fi
-						echo "🐻 bear-bot dev shell ready. Use 'bun run dev' to start the bot."
-					'';
-				};
-			});
-
-			packages = forAllSystems (pkgs: rec {
-				bear-bot-deps = pkgs.stdenvNoCC.mkDerivation {
-					name = "bear-bot-deps";
-					src = ./.;
-					nativeBuildInputs = [ pkgs.bun ];
-					dontConfigure = true;
-					dontFixup = true;
-					buildPhase = ''
-						runHook preBuild
-						chmod -R u+w .
-						export HOME="$TMPDIR"
-						bun install --frozen-lockfile
-						runHook postBuild
-					'';
-					installPhase = ''
-						runHook preInstall
-						cp -r node_modules $out
-						runHook postInstall
-					'';
-					outputHashMode = "recursive";
-					outputHash = bunDepsHash;
-				};
-
-				bear-bot = pkgs.stdenvNoCC.mkDerivation {
-					pname = "bear-bot";
-					inherit version;
-					src = ./.;
-					nativeBuildInputs = [ pkgs.bun ];
-					dontConfigure = true;
-					buildPhase = ''
-						runHook preBuild
-						chmod -R u+w .
-						ln -s ${bear-bot-deps} node_modules
-						bun build --compile --minify --outfile bear-bot src/index.ts
-						runHook postBuild
-					'';
-					installPhase = ''
-						runHook preInstall
-						mkdir -p $out/bin
-						cp bear-bot $out/bin/bear-bot
-						runHook postInstall
-					'';
-					dontStrip = true;
-					meta = {
-						description = "A bear themed chat bot for Discord and Fluxer";
-						mainProgram = "bear-bot";
-						platforms = systems;
-					};
-				};
-
-				default = bear-bot;
-			});
-
-			apps = forAllSystems (pkgs: {
-				default = {
-					type = "app";
-					program = pkgs.writeShellScript "bear-bot" ''
-						cd ${self}
-						if [ ! -d node_modules ]; then
-							${pkgs.bun}/bin/bun install
-						fi
-						exec ${pkgs.bun}/bin/bun run src/index.ts
-					'';
-				};
-			});
-
-			formatter = forAllSystems (pkgs: pkgs.nixfmt);
-		};
+      formatter = eachSystem (system: nixpkgs.legacyPackages.${system}.nixfmt);
+    };
 }
