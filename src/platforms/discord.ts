@@ -7,6 +7,7 @@ import {
 	EmbedBuilder,
 	Events,
 	GatewayIntentBits,
+	type InteractionReplyOptions,
 	MessageFlags,
 	REST,
 	type RESTPostAPIApplicationCommandsJSONBody,
@@ -20,6 +21,7 @@ import type {
 	CommandContext,
 	CommandDefinition,
 	CommandOption,
+	CommandResponse,
 	OptionValue,
 } from "../core/types.ts";
 import { applyEmbed } from "./embed.ts";
@@ -127,29 +129,18 @@ export class DiscordAdapter implements PlatformAdapter {
 				guildId: interaction.guildId ?? undefined,
 				channelId: interaction.channelId,
 				options: readOptions(interaction.options, definition.options ?? []),
+				latencyMs: interaction.client.ws.ping >= 0 ? interaction.client.ws.ping : undefined,
 			};
 
 			const response = await this.registry.run(ctx);
-			const embeds = (response.embeds ?? []).map(toDiscordEmbed);
-			const files = (response.attachments ?? []).map(
-				(attachment) => new AttachmentBuilder(attachment.url, { name: attachment.name }),
-			);
+			const reply = toDiscordReply(response);
 
 			if (deferred) {
-				await interaction.editReply({
-					content: response.content,
-					embeds,
-					files,
-					allowedMentions: { parse: [] },
-				});
+				// Ephemerality is decided when the reply is deferred, not edited.
+				const { flags: _flags, ...edit } = reply;
+				await interaction.editReply(edit);
 			} else {
-				await interaction.reply({
-					content: response.content,
-					embeds,
-					files,
-					allowedMentions: { parse: [] },
-					flags: response.ephemeral ? MessageFlags.Ephemeral : undefined,
-				});
+				await interaction.reply(reply);
 			}
 		} catch (error) {
 			this.logger.error("command failed:", error);
@@ -158,6 +149,19 @@ export class DiscordAdapter implements PlatformAdapter {
 			else await interaction.reply({ embeds, flags: MessageFlags.Ephemeral });
 		}
 	}
+}
+
+/** Builds the Discord reply payload for a command response. */
+export function toDiscordReply(response: CommandResponse): InteractionReplyOptions {
+	return {
+		content: response.content,
+		embeds: (response.embeds ?? []).map(toDiscordEmbed),
+		files: (response.attachments ?? []).map(
+			(attachment) => new AttachmentBuilder(attachment.url, { name: attachment.name }),
+		),
+		allowedMentions: { parse: [] },
+		flags: response.ephemeral ? MessageFlags.Ephemeral : undefined,
+	};
 }
 
 /** The Discord application command payload produced for a bear-bot command. */

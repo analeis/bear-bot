@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Economy, type Encounter } from "../src/core/economy/economy.ts";
+import { Economy, EconomyError, type Encounter } from "../src/core/economy/economy.ts";
 import { openDatabase } from "../src/db/index.ts";
-import { createHarness, describeResponse, run } from "./helpers.ts";
+import { createHarness, describeResponse, run, seededRandom } from "./helpers.ts";
 
 const bear = { scope: "discord:guild-1", userId: "user-1" };
 
@@ -206,5 +206,65 @@ describe("human encounters", () => {
 		expect(economy.encounter(bear)).toBeNull();
 		expect(economy.den(bear)).toMatchObject({ gold: 0, amber: 0 });
 		expect(economy.inventory(bear)).toEqual([{ item: "trout", qty: 1 }]);
+	});
+});
+
+describe("invariants", () => {
+	test("random sequences keep stamina and inventory valid", () => {
+		let now = 0;
+		const { economy } = createHarness({ now: () => now, random: seededRandom(7) });
+		const accounts = Array.from({ length: 4 }, (_, index) => ({
+			scope: "invariants",
+			userId: `bear-${index}`,
+		}));
+
+		for (let step = 0; step < 300; step += 1) {
+			now += 30_000;
+			const account = accounts[step % accounts.length];
+			if (!account) continue;
+			try {
+				if (step % 3 === 0) economy.activity(account, step % 2 ? "hunt" : "forage");
+				else if (step % 3 === 1) {
+					const [stack] = economy.inventory(account);
+					if (stack) economy.eat(account, stack.item);
+				} else economy.activity(account, "daily");
+			} catch (error) {
+				expect(error).toBeInstanceOf(EconomyError);
+			}
+
+			const den = economy.den(account);
+			expect(den.stamina).toBeGreaterThanOrEqual(0);
+			expect(den.stamina).toBeLessThanOrEqual(economy.staminaMax);
+			expect(den.gold).toBeGreaterThanOrEqual(0);
+			expect(den.amber).toBeGreaterThanOrEqual(0);
+			for (const stack of economy.inventory(account)) expect(stack.qty).toBeGreaterThan(0);
+		}
+	});
+
+	test("empty resource stacks are removed", async () => {
+		const { db, hunt, play } = game();
+		await hunt();
+		await play("give", { item: "trout", user: "123456789", amount: 2 });
+		expect(
+			db
+				.query(
+					"SELECT qty FROM resources WHERE scope = 'discord:guild-1' AND user_id = 'user-1' AND item = 'trout'",
+				)
+				.get(),
+		).toBeNull();
+	});
+
+	test("eating something you do not own is reported before stamina", async () => {
+		const { play } = game();
+		expect(await play("eat", { item: "honey" })).toContain("don't have any Honey");
+	});
+
+	test("a backwards clock cannot extend a cooldown", () => {
+		let now = 1_000_000;
+		const { economy } = createHarness({ now: () => now, random: () => 0.9 });
+		economy.activity(bear, "hunt");
+		now -= 60 * 60_000;
+		expect(economy.den(bear).cooldowns.hunt).toBe(5 * 60_000);
+		expect(economy.activity(bear, "hunt")).toEqual({ kind: "cooldown", wait: 5 * 60_000 });
 	});
 });

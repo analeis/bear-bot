@@ -68,78 +68,114 @@ export class FluxerAdapter implements PlatformAdapter {
 	}
 
 	private async handleMessage(message: Message): Promise<void> {
-		if (message.author.bot) return;
-		if (!message.content) return;
+		await dispatchMessage(message, this.registry, this.config, this.logger);
+	}
+}
 
-		const parsed = parseInvocation(message.content, this.config.prefix);
-		if (!parsed) return;
+/** The part of a Fluxer message the dispatcher needs (also easy to fake in tests). */
+export interface MessageLike {
+	content: string;
+	channelId: string;
+	guildId: string | null;
+	author: { id: string; bot: boolean; username: string; globalName: string | null };
+	member: { displayName: string } | null;
+	reply(payload: Parameters<Message["reply"]>[0]): Promise<unknown>;
+}
 
-		const { name, args, namespaceOnly } = parsed;
+/** Parses, runs and answers a Fluxer message. */
+export async function dispatchMessage(
+	message: MessageLike,
+	registry: CommandRegistry,
+	config: Pick<FluxerConfig, "prefix">,
+	logger: Logger,
+): Promise<void> {
+	if (message.author.bot) return;
+	if (!message.content) return;
 
-		if (namespaceOnly) {
-			await this.reply(message, {
+	const parsed = parseInvocation(message.content, config.prefix);
+	if (!parsed) return;
+
+	const { name, args, namespaceOnly } = parsed;
+
+	if (namespaceOnly) {
+		await replyTo(
+			message,
+			{
 				embeds: [
 					{
 						title: "🐻 bear-bot",
-						description: `Say \`${this.config.prefix}bear help\` to see every command.`,
+						description: `Say \`${config.prefix}bear help\` to see every command.`,
 						color: COLORS.primary,
 						footer: { text: FOOTER_TEXT },
 					},
 				],
-			});
-			return;
-		}
+			},
+			logger,
+		);
+		return;
+	}
 
-		const definition = this.registry.get(name);
-		if (!definition) {
-			await this.reply(message, {
+	const definition = registry.get(name);
+	if (!definition) {
+		await replyTo(
+			message,
+			{
 				embeds: [
 					{
 						title: "🐻 Unknown command",
-						description: `There is no \`${name}\` command. Try \`${this.config.prefix}bear help\`.`,
+						description: `There is no \`${name}\` command. Try \`${config.prefix}bear help\`.`,
 						color: COLORS.error,
 						footer: { text: FOOTER_TEXT },
 					},
 				],
-			});
-			return;
-		}
-
-		const options = parseOptions(args, definition);
-		if (!options) {
-			await this.reply(
-				message,
-				`Too many arguments. Try \`${this.config.prefix}bear help ${definition.name}\`.`,
-			);
-			return;
-		}
-
-		const ctx: CommandContext = {
-			platform: "fluxer",
-			prefix: this.config.prefix,
-			command: definition.name,
-			user: {
-				id: message.author.id,
-				name: message.member?.displayName ?? message.author.globalName ?? message.author.username,
 			},
-			guildId: message.guildId ?? undefined,
-			channelId: message.channelId,
-			options,
-		};
+			logger,
+		);
+		return;
+	}
 
-		try {
-			const response = await this.registry.run(ctx);
-			await this.reply(message, {
+	const options = parseOptions(args, definition);
+	if (!options) {
+		await replyTo(
+			message,
+			`Too many arguments. Try \`${config.prefix}bear help ${definition.name}\`.`,
+			logger,
+		);
+		return;
+	}
+
+	const ctx: CommandContext = {
+		platform: "fluxer",
+		prefix: config.prefix,
+		command: definition.name,
+		user: {
+			id: message.author.id,
+			name: message.member?.displayName ?? message.author.globalName ?? message.author.username,
+		},
+		guildId: message.guildId ?? undefined,
+		channelId: message.channelId,
+		options,
+	};
+
+	try {
+		const response = await registry.run(ctx);
+		await replyTo(
+			message,
+			{
 				content: response.content,
 				embeds: (response.embeds ?? []).map(toFluxerEmbed),
 				files: (response.attachments ?? []).map((attachment) => ({
 					name: attachment.name,
 					url: attachment.url,
 				})),
-			});
-		} catch (error) {
-			this.logger.error("command failed:", error);
-			await this.reply(message, {
+			},
+			logger,
+		);
+	} catch (error) {
+		logger.error("command failed:", error);
+		await replyTo(
+			message,
+			{
 				embeds: [
 					{
 						title: "🐻 Bear trouble",
@@ -148,20 +184,26 @@ export class FluxerAdapter implements PlatformAdapter {
 						footer: { text: FOOTER_TEXT },
 					},
 				],
-			});
-		}
+			},
+			logger,
+		);
 	}
+}
 
-	private async reply(message: Message, payload: Parameters<Message["reply"]>[0]): Promise<void> {
-		try {
-			await message.reply(
-				typeof payload === "string"
-					? { content: payload, allowedMentions: { parse: [], repliedUser: false } }
-					: { ...payload, allowedMentions: { parse: [], repliedUser: false } },
-			);
-		} catch (error) {
-			this.logger.error("failed to reply:", error);
-		}
+/** Replies without pinging anyone, logging (instead of throwing) on failure. */
+async function replyTo(
+	message: MessageLike,
+	payload: Parameters<Message["reply"]>[0],
+	logger: Logger,
+): Promise<void> {
+	try {
+		await message.reply(
+			typeof payload === "string"
+				? { content: payload, allowedMentions: { parse: [], repliedUser: false } }
+				: { ...payload, allowedMentions: { parse: [], repliedUser: false } },
+		);
+	} catch (error) {
+		logger.error("failed to reply:", error);
 	}
 }
 

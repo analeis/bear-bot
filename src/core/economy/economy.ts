@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database, SQLQueryBindings, Statement } from "bun:sqlite";
 import { ENCOUNTER_LIFETIME, ENCOUNTERS, rollEncounter } from "./encounters.ts";
 import {
 	BARTER,
@@ -64,6 +64,8 @@ export class Economy {
 	private readonly regenIntervalMs: number;
 	private readonly now: () => number;
 	private readonly random: () => number;
+	/** Prepared statements, reused across calls. */
+	private readonly statements = new Map<string, Statement>();
 
 	constructor(
 		private readonly db: Database,
@@ -75,20 +77,28 @@ export class Economy {
 		this.random = options.random ?? Math.random;
 	}
 
+	/** Returns a cached prepared statement for the given SQL. */
+	private stmt<Row, Params extends SQLQueryBindings[]>(sql: string): Statement<Row, Params> {
+		let statement = this.statements.get(sql);
+		if (!statement) {
+			statement = this.db.query<Row, Params>(sql);
+			this.statements.set(sql, statement);
+		}
+		return statement as Statement<Row, Params>;
+	}
+
 	private findDen({ scope, userId }: Account): DenRow | null {
-		return this.db
-			.query<DenRow, [string, string]>("SELECT * FROM dens WHERE scope = ? AND user_id = ?")
-			.get(scope, userId);
+		return this.stmt<DenRow, [string, string]>(
+			"SELECT * FROM dens WHERE scope = ? AND user_id = ?",
+		).get(scope, userId);
 	}
 
 	private ensureDen(account: Account, now: number): DenRow {
 		const existing = this.findDen(account);
 		if (existing) return existing;
-		const row = this.db
-			.query<DenRow, [string, string, number, number]>(
-				"INSERT INTO dens (scope, user_id, stamina, stamina_at) VALUES (?, ?, ?, ?) RETURNING *",
-			)
-			.get(account.scope, account.userId, this.staminaMax, now);
+		const row = this.stmt<DenRow, [string, string, number, number]>(
+			"INSERT INTO dens (scope, user_id, stamina, stamina_at) VALUES (?, ?, ?, ?) RETURNING *",
+		).get(account.scope, account.userId, this.staminaMax, now);
 		if (!row) throw new Error("Could not create den");
 		return row;
 	}
@@ -108,7 +118,13 @@ export class Economy {
 		const cooldowns = Object.fromEntries(
 			(Object.keys(ACTIVITIES) as Activity[]).map((activity) => {
 				const last = den?.[ACTIVITY_COLUMN[activity]];
-				const wait = last == null ? 0 : Math.max(0, last + ACTIVITIES[activity].cooldown - now);
+				const wait =
+					last == null
+						? 0
+						: Math.min(
+								ACTIVITIES[activity].cooldown,
+								Math.max(0, last + ACTIVITIES[activity].cooldown - now),
+							);
 				return [activity, wait];
 			}),
 		) as Record<Activity, number>;
@@ -122,35 +138,45 @@ export class Economy {
 	}
 
 	inventory({ scope, userId }: Account): Stack[] {
-		return this.db
-			.query<Stack, [string, string]>(
-				"SELECT item, qty FROM resources WHERE scope = ? AND user_id = ? AND qty > 0 ORDER BY item",
-			)
-			.all(scope, userId);
+		return this.stmt<Stack, [string, string]>(
+			"SELECT item, qty FROM resources WHERE scope = ? AND user_id = ? AND qty > 0 ORDER BY item",
+		).all(scope, userId);
 	}
 
 	private add({ scope, userId }: Account, { item, qty }: Stack): void {
-		this.db
-			.query(
-				`INSERT INTO resources (scope, user_id, item, qty) VALUES (?, ?, ?, ?)
+		this.stmt(
+			`INSERT INTO resources (scope, user_id, item, qty) VALUES (?, ?, ?, ?)
 			 ON CONFLICT (scope, user_id, item) DO UPDATE SET qty = qty + excluded.qty`,
-			)
-			.run(scope, userId, item, qty);
+		).run(scope, userId, item, qty);
+	}
+
+	private count({ scope, userId }: Account, item: ItemId): number {
+		const row = this.stmt<{ qty: number }, [string, string, string]>(
+			"SELECT qty FROM resources WHERE scope = ? AND user_id = ? AND item = ?",
+		).get(scope, userId, item);
+		return row?.qty ?? 0;
 	}
 
 	private take({ scope, userId }: Account, { item, qty }: Stack): void {
-		const result = this.db
-			.query(
-				"UPDATE resources SET qty = qty - ? WHERE scope = ? AND user_id = ? AND item = ? AND qty >= ?",
-			)
-			.run(qty, scope, userId, item, qty);
+		const result = this.stmt(
+			"UPDATE resources SET qty = qty - ? WHERE scope = ? AND user_id = ? AND item = ? AND qty >= ?",
+		).run(qty, scope, userId, item, qty);
 		if (!result.changes) throw new EconomyError(`You need ${qty} × ${ITEMS[item].name}.`);
+		// Do not keep empty stacks around.
+		this.stmt("DELETE FROM resources WHERE scope = ? AND user_id = ? AND item = ? AND qty = 0").run(
+			scope,
+			userId,
+			item,
+		);
 	}
 
 	private setStamina(account: Account, stamina: number, clock: number): void {
-		this.db
-			.query("UPDATE dens SET stamina = ?, stamina_at = ? WHERE scope = ? AND user_id = ?")
-			.run(stamina, clock, account.scope, account.userId);
+		this.stmt("UPDATE dens SET stamina = ?, stamina_at = ? WHERE scope = ? AND user_id = ?").run(
+			stamina,
+			clock,
+			account.scope,
+			account.userId,
+		);
 	}
 
 	private spendStamina(account: Account, den: DenRow, cost: number, now: number): number {
@@ -169,15 +195,18 @@ export class Economy {
 				const settings = ACTIVITIES[activity];
 				const column = ACTIVITY_COLUMN[activity];
 				const previous = den[column];
-				const wait = previous === null ? 0 : previous + settings.cooldown - now;
+				// Clamp so a backwards clock jump cannot lock a command for longer
+				// than its cooldown.
+				const wait =
+					previous === null ? 0 : Math.min(settings.cooldown, previous + settings.cooldown - now);
 				if (wait > 0) return { kind: "cooldown", wait };
 
 				const stamina = this.spendStamina(account, den, settings.stamina, now);
 				const loot = gather(activity, this.random);
 				for (const stack of loot) this.add(account, stack);
-				this.db
-					.query(`UPDATE dens SET ${column} = ?, hunts = hunts + ? WHERE scope = ? AND user_id = ?`)
-					.run(now, activity === "hunt" ? 1 : 0, account.scope, account.userId);
+				this.stmt(
+					`UPDATE dens SET ${column} = ?, hunts = hunts + ? WHERE scope = ? AND user_id = ?`,
+				).run(now, activity === "hunt" ? 1 : 0, account.scope, account.userId);
 				const encounter = activity === "daily" ? undefined : this.maybeOpenEncounter(account, now);
 				return { kind: "done", loot, encounter, stamina };
 			})
@@ -192,6 +221,8 @@ export class Economy {
 				const { stamina, clock } = this.staminaAt(den, now);
 				const food = ITEMS[item];
 				if (food.stamina === 0) throw new EconomyError(`${food.name} isn't food.`);
+				if (this.count(account, item) < 1)
+					throw new EconomyError(`You don't have any ${food.name}.`);
 				if (stamina === this.staminaMax) throw new EconomyError("Your stamina is already full.");
 				this.take(account, { item, qty: 1 });
 				const next = Math.min(this.staminaMax, stamina + food.stamina);
@@ -231,12 +262,10 @@ export class Economy {
 		const { currency, price, reward } = MARKET[offer];
 		return this.db
 			.transaction(() => {
-				const result = this.db
-					.query(
-						`UPDATE dens SET ${currency} = ${currency} - ?
+				const result = this.stmt(
+					`UPDATE dens SET ${currency} = ${currency} - ?
 				 WHERE scope = ? AND user_id = ? AND ${currency} >= ?`,
-					)
-					.run(price, account.scope, account.userId, price);
+				).run(price, account.scope, account.userId, price);
 				if (!result.changes)
 					throw new EconomyError(`You need ${price} ${CURRENCY_NAMES[currency]}.`);
 				this.add(account, reward);
@@ -246,32 +275,30 @@ export class Economy {
 	}
 
 	encounter({ scope, userId }: Account, now = this.now()): Encounter | null {
-		return this.db
-			.query<Encounter, [string, string, number]>(
-				"SELECT id, kind, expires_at FROM encounters WHERE scope = ? AND user_id = ? AND expires_at > ?",
-			)
-			.get(scope, userId, now);
+		return this.stmt<Encounter, [string, string, number]>(
+			"SELECT id, kind, expires_at FROM encounters WHERE scope = ? AND user_id = ? AND expires_at > ?",
+		).get(scope, userId, now);
 	}
 
 	/** Removes expired encounters, including rows of bears that never came back. */
 	pruneExpired(now = this.now()): number {
-		return this.db.query("DELETE FROM encounters WHERE expires_at <= ?").run(now).changes;
+		return this.stmt("DELETE FROM encounters WHERE expires_at <= ?").run(now).changes;
 	}
 
 	private maybeOpenEncounter(account: Account, now: number): Encounter | undefined {
-		this.db
-			.query("DELETE FROM encounters WHERE scope = ? AND user_id = ? AND expires_at <= ?")
-			.run(account.scope, account.userId, now);
+		this.stmt("DELETE FROM encounters WHERE scope = ? AND user_id = ? AND expires_at <= ?").run(
+			account.scope,
+			account.userId,
+			now,
+		);
 		if (this.encounter(account, now)) return undefined;
 		const kind = rollEncounter(this.random);
 		if (!kind) return undefined;
 		return (
-			this.db
-				.query<Encounter, [string, string, string, number]>(
-					`INSERT INTO encounters (scope, user_id, kind, expires_at) VALUES (?, ?, ?, ?)
+			this.stmt<Encounter, [string, string, string, number]>(
+				`INSERT INTO encounters (scope, user_id, kind, expires_at) VALUES (?, ?, ?, ?)
 			 RETURNING id, kind, expires_at`,
-				)
-				.get(account.scope, account.userId, kind, now + ENCOUNTER_LIFETIME) ?? undefined
+			).get(account.scope, account.userId, kind, now + ENCOUNTER_LIFETIME) ?? undefined
 		);
 	}
 
@@ -290,23 +317,19 @@ export class Economy {
 					if (event.stamina) {
 						this.spendStamina(account, this.ensureDen(account, now), event.stamina, now);
 					}
-					this.db
-						.query(
-							`UPDATE dens SET ${event.currency} = ${event.currency} + ? WHERE scope = ? AND user_id = ?`,
-						)
-						.run(event.reward, account.scope, account.userId);
+					this.stmt(
+						`UPDATE dens SET ${event.currency} = ${event.currency} + ? WHERE scope = ? AND user_id = ?`,
+					).run(event.reward, account.scope, account.userId);
 				}
-				this.db.query("DELETE FROM encounters WHERE id = ?").run(id);
+				this.stmt("DELETE FROM encounters WHERE id = ?").run(id);
 				return event;
 			})
 			.immediate();
 	}
 
 	leaderboard(scope: string, limit: number) {
-		return this.db
-			.query<{ user_id: string; hunts: number }, [string, number]>(
-				"SELECT user_id, hunts FROM dens WHERE scope = ? AND hunts > 0 ORDER BY hunts DESC, user_id LIMIT ?",
-			)
-			.all(scope, limit);
+		return this.stmt<{ user_id: string; hunts: number }, [string, number]>(
+			"SELECT user_id, hunts FROM dens WHERE scope = ? AND hunts > 0 ORDER BY hunts DESC, user_id LIMIT ?",
+		).all(scope, limit);
 	}
 }

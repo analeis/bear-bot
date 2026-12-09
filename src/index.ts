@@ -74,6 +74,14 @@ const shutdown = async (reason: string, exitCode = 0) => {
 
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("uncaughtException", (error) => {
+	logger.error("Uncaught exception", error);
+	void shutdown("uncaught exception", 1);
+});
+process.on("unhandledRejection", (reason) => {
+	logger.error("Unhandled rejection", reason);
+	void shutdown("unhandled rejection", 1);
+});
 
 const results = await Promise.all(
 	adapters.map(async (adapter) => {

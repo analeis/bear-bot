@@ -47,6 +47,7 @@ Every setting is optional except at least one platform token.
 | `/forage`                                     | Find berries, acorns, mushrooms, or honey; costs 10 stamina with a ten-minute cooldown |
 | `/daily`                                      | Collect berries and honey every 24 hours                                               |
 | `/den`                                        | Check stamina, currencies, cooldowns, encounters, and furnishings                      |
+| `/profile [user]`                             | Show a bear's den, currencies, and inventory                                           |
 | `/inventory`                                  | List resources and collectibles                                                        |
 | `/eat item:honey`                             | Eat an item to restore stamina                                                         |
 | `/give item:trout user:@friend amount:2`      | Give resources or collectibles to another bear                                         |
@@ -56,6 +57,7 @@ Every setting is optional except at least one platform token.
 | `/purchase offer:jerky`                       | Spend Gold or Amber on a human market offer                                            |
 | `/leaderboard`                                | Rank bears by completed hunts                                                          |
 | `/fact`, `/joke`, `/fortune`, `/gif`, `/help` | Fun commands and help                                                                  |
+| `/ping`                                       | Check that the bot is awake, with gateway latency when available                       |
 
 On Fluxer, arguments go after the command: `!bear trade honey 2`,
 `!bear give trout @friend 2`, or `!bear encounter accept 42`. Run `!bear help`

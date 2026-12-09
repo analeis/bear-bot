@@ -105,6 +105,8 @@ export interface CommandContext {
 	channelId: string;
 	/** Normalised option values keyed by option name. */
 	options: Record<string, OptionValue | undefined>;
+	/** Gateway latency in milliseconds, when the platform exposes it. */
+	latencyMs?: number;
 }
 
 export type CommandGroup = "fun" | "economy";

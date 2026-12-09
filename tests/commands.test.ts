@@ -1,8 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { MessageFlags } from "discord.js";
 import { GifService } from "../src/core/gif/service.ts";
-import { readOptions, toDiscordCommand, toDiscordEmbed } from "../src/platforms/discord.ts";
+import { createLogger } from "../src/core/logger.ts";
 import {
+	readOptions,
+	toDiscordCommand,
+	toDiscordEmbed,
+	toDiscordReply,
+} from "../src/platforms/discord.ts";
+import {
+	dispatchMessage,
 	extractUserId,
+	type MessageLike,
 	parseInvocation,
 	parseOptions,
 	toFluxerEmbed,
@@ -60,6 +69,19 @@ describe("command registry", () => {
 		const text = describeResponse(response);
 		expect(text).toContain("/give");
 		expect(text).toContain("`user` (user, required)");
+	});
+
+	test("ping reports the gateway latency when available", async () => {
+		const { registry } = createHarness();
+		expect(describeResponse(await run(registry, "ping"))).toContain("Pong");
+		expect(describeResponse(await run(registry, "ping", {}, { latencyMs: 42 }))).toContain("42 ms");
+	});
+
+	test("profile shows the requested bear", async () => {
+		const { registry } = createHarness();
+		const text = describeResponse(await run(registry, "profile", { user: "123456789" }));
+		expect(text).toContain("<@123456789>");
+		expect(text).toContain("Empty paws");
 	});
 
 	test("the gif command reports a miss and shows a hit", async () => {
@@ -150,6 +172,20 @@ describe("embed conversion", () => {
 		});
 	});
 
+	test("discord replies carry embeds, files and ephemerality", () => {
+		const reply = toDiscordReply({
+			content: "hello",
+			embeds: [{ title: "T", color: 1 }],
+			attachments: [{ url: "https://example.com/a.gif", name: "a.gif" }],
+			ephemeral: true,
+		});
+		expect(reply.content).toBe("hello");
+		expect(reply.embeds).toHaveLength(1);
+		expect(reply.files).toHaveLength(1);
+		expect(reply.allowedMentions).toEqual({ parse: [] });
+		expect(reply.flags).toBe(MessageFlags.Ephemeral);
+	});
+
 	test("fluxer embeds keep every field", () => {
 		const data = toFluxerEmbed(embed).data;
 		expect(data).toMatchObject({
@@ -221,6 +257,51 @@ describe("discord command registration", () => {
 			["user", true],
 			["amount", false],
 		]);
+	});
+});
+
+describe("fluxer dispatch", () => {
+	function fakeMessage(content: string, bot = false) {
+		const replies: unknown[] = [];
+		const message: MessageLike = {
+			content,
+			channelId: "channel-1",
+			guildId: "guild-1",
+			author: { id: "user-1", bot, username: "Tester", globalName: null },
+			member: null,
+			reply: async (payload) => {
+				replies.push(payload);
+				return {};
+			},
+		};
+		return { message, replies };
+	}
+
+	const embedTitle = (payload: unknown) => {
+		const embed = (payload as { embeds?: { data?: { title?: string }; title?: string }[] })
+			.embeds?.[0];
+		return embed?.data?.title ?? embed?.title;
+	};
+
+	test("a message is parsed, dispatched and answered", async () => {
+		const { registry } = createHarness();
+		const { message, replies } = fakeMessage("!bear fact");
+		await dispatchMessage(message, registry, { prefix: "!" }, createLogger("error"));
+		expect(replies).toHaveLength(1);
+		expect(embedTitle(replies[0])).toContain("Bear fact");
+	});
+
+	test("unknown commands and bot messages are handled", async () => {
+		const { registry } = createHarness();
+		const logger = createLogger("error");
+
+		const unknown = fakeMessage("!bear nope");
+		await dispatchMessage(unknown.message, registry, { prefix: "!" }, logger);
+		expect(embedTitle(unknown.replies[0])).toContain("Unknown command");
+
+		const fromBot = fakeMessage("!bear fact", true);
+		await dispatchMessage(fromBot.message, registry, { prefix: "!" }, logger);
+		expect(fromBot.replies).toHaveLength(0);
 	});
 });
 

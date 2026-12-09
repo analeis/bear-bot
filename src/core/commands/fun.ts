@@ -100,5 +100,19 @@ export function createFunCommands(): CommandDefinition[] {
 		},
 	};
 
-	return [fact, joke, fortune];
+	const ping: CommandDefinition = {
+		name: "ping",
+		description: "Check that the bear is awake.",
+		group: "fun",
+		async run(ctx) {
+			return {
+				content:
+					ctx.latencyMs === undefined
+						? "🐻 Pong!"
+						: `🐻 Pong! Gateway latency: ${Math.round(ctx.latencyMs)} ms.`,
+			};
+		},
+	};
+
+	return [fact, joke, fortune, ping];
 }

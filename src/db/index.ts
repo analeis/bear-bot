@@ -51,24 +51,26 @@ const MIGRATIONS: readonly string[] = [
 
 /** Applies any migrations the database has not seen yet. */
 function migrate(db: Database): void {
-	const row = db.query("PRAGMA user_version").get() as { user_version: number };
-	const current = row.user_version;
-
-	for (let version = current; version < MIGRATIONS.length; version += 1) {
-		const sql = MIGRATIONS[version];
-		if (!sql) continue;
-		db.transaction(() => {
+	db.transaction(() => {
+		// The version is re-read inside the write transaction so that two
+		// processes opening the same file cannot apply a migration twice.
+		for (;;) {
+			const row = db.query("PRAGMA user_version").get() as { user_version: number };
+			const sql = MIGRATIONS[row.user_version];
+			if (!sql) return;
 			db.exec(sql);
-			db.exec(`PRAGMA user_version = ${version + 1}`);
-		})();
-	}
+			db.exec(`PRAGMA user_version = ${row.user_version + 1}`);
+		}
+	}).immediate();
 }
 
 export function openDatabase(path: string): Database {
 	if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
 
 	const db = new Database(path, { create: true });
-	db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+	db.exec(
+		"PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+	);
 	migrate(db);
 	return db;
 }

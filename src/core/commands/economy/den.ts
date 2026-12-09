@@ -37,6 +37,36 @@ export function createDenCommands({ economy }: CommandDeps): CommandDefinition[]
 			},
 		},
 		{
+			name: "profile",
+			group: "economy",
+			description: "Show a bear's den, currencies and inventory.",
+			options: [
+				{
+					name: "user",
+					description: "Bear to inspect (default: you).",
+					type: "user",
+					required: false,
+				},
+			],
+			async run(ctx) {
+				const target = typeof ctx.options.user === "string" ? ctx.options.user : ctx.user.id;
+				const account = { scope: scopeFor(ctx), userId: target };
+				const den = economy.den(account);
+				const items = economy.inventory(account);
+				return card(
+					target === ctx.user.id ? "🐻 Your profile" : "🐻 A bear's profile",
+					[
+						`<@${target}>`,
+						`${den.stamina}/${economy.staminaMax} stamina · ${den.hunts} completed hunts`,
+						`${currencyLabel("gold", den.gold)} · ${currencyLabel("amber", den.amber)}`,
+						items.length > 0
+							? items.map(stackLabel).join("\n")
+							: "Empty paws. Try hunting or foraging.",
+					].join("\n"),
+				);
+			},
+		},
+		{
 			name: "leaderboard",
 			group: "economy",
 			description: "Rank bears by completed hunts.",

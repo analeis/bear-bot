@@ -56,7 +56,13 @@ export class GifService {
 		const key = query.trim().toLowerCase();
 		const now = this.now();
 		const cached = this.cache.get(key);
-		if (cached && cached.expiresAt > now) return cached.result;
+		if (cached && cached.expiresAt > now) {
+			// Refresh recency so popular queries survive eviction.
+			this.cache.delete(key);
+			this.cache.set(key, cached);
+			return cached.result;
+		}
+		if (cached) this.cache.delete(key);
 
 		const result = await this.fetchGif(query);
 		// Only successful lookups are cached: a provider outage should not
