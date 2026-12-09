@@ -33,6 +33,10 @@ export interface Encounter {
 	expires_at: number;
 }
 
+export type ActivityResult =
+	| { kind: "cooldown"; wait: number }
+	| { kind: "done"; loot: Stack[]; encounter?: Encounter; stamina: number };
+
 export interface EconomyOptions {
 	now?: () => number;
 	random?: () => number;
@@ -101,16 +105,19 @@ export class Economy {
 	den(account: Account) {
 		const now = this.now();
 		const den = this.findDen(account);
-		const remaining = (activity: Activity) => {
-			const last = den?.[ACTIVITY_COLUMN[activity]];
-			return last == null ? 0 : Math.max(0, last + ACTIVITIES[activity].cooldown - now);
-		};
+		const cooldowns = Object.fromEntries(
+			(Object.keys(ACTIVITIES) as Activity[]).map((activity) => {
+				const last = den?.[ACTIVITY_COLUMN[activity]];
+				const wait = last == null ? 0 : Math.max(0, last + ACTIVITIES[activity].cooldown - now);
+				return [activity, wait];
+			}),
+		) as Record<Activity, number>;
 		return {
 			stamina: den ? this.staminaAt(den, now).stamina : this.staminaMax,
 			gold: den?.gold ?? 0,
 			amber: den?.amber ?? 0,
 			hunts: den?.hunts ?? 0,
-			remaining,
+			cooldowns,
 		};
 	}
 
@@ -154,16 +161,16 @@ export class Economy {
 		return remaining;
 	}
 
-	activity(account: Account, activity: Activity) {
+	activity(account: Account, activity: Activity): ActivityResult {
 		return this.db
-			.transaction(() => {
+			.transaction((): ActivityResult => {
 				const now = this.now();
 				const den = this.ensureDen(account, now);
 				const settings = ACTIVITIES[activity];
 				const column = ACTIVITY_COLUMN[activity];
 				const previous = den[column];
 				const wait = previous === null ? 0 : previous + settings.cooldown - now;
-				if (wait > 0) return { wait };
+				if (wait > 0) return { kind: "cooldown", wait };
 
 				const stamina = this.spendStamina(account, den, settings.stamina, now);
 				const loot = gather(activity, this.random);
@@ -172,7 +179,7 @@ export class Economy {
 					.query(`UPDATE dens SET ${column} = ?, hunts = hunts + ? WHERE scope = ? AND user_id = ?`)
 					.run(now, activity === "hunt" ? 1 : 0, account.scope, account.userId);
 				const encounter = activity === "daily" ? undefined : this.maybeOpenEncounter(account, now);
-				return { loot, encounter, stamina };
+				return { kind: "done", loot, encounter, stamina };
 			})
 			.immediate();
 	}

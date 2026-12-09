@@ -42,7 +42,7 @@ export class GifService {
 	private readonly timeoutMs: number;
 	private readonly now: () => number;
 	private readonly cacheTtlMs: number;
-	private readonly cache = new Map<string, { result: GifResult | null; expiresAt: number }>();
+	private readonly cache = new Map<string, { result: GifResult; expiresAt: number }>();
 
 	constructor(private readonly options: GifServiceOptions = {}) {
 		this.fetchImpl = options.fetchImpl ?? fetch;
@@ -59,10 +59,14 @@ export class GifService {
 		if (cached && cached.expiresAt > now) return cached.result;
 
 		const result = await this.fetchGif(query);
-		this.cache.set(key, { result, expiresAt: now + this.cacheTtlMs });
-		if (this.cache.size > CACHE_LIMIT) {
-			const oldest = this.cache.keys().next().value;
-			if (oldest !== undefined) this.cache.delete(oldest);
+		// Only successful lookups are cached: a provider outage should not
+		// hide the same query for the whole TTL.
+		if (result) {
+			this.cache.set(key, { result, expiresAt: now + this.cacheTtlMs });
+			if (this.cache.size > CACHE_LIMIT) {
+				const oldest = this.cache.keys().next().value;
+				if (oldest !== undefined) this.cache.delete(oldest);
+			}
 		}
 		return result;
 	}

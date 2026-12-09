@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { pick } from "../src/core/content/random.ts";
 import { gather } from "../src/core/economy/loot.ts";
 import { createLogger } from "../src/core/logger.ts";
 import { formatDuration, usageFor } from "../src/core/theme.ts";
+import { openDatabase, SCHEMA_VERSION } from "../src/db/index.ts";
 
 const ENV_KEYS = [
 	"DISCORD_TOKEN",
@@ -42,6 +46,13 @@ describe("configuration", () => {
 		expect(config.economy).toEqual({ staminaMax: 50, staminaRegenIntervalMs: 1000 });
 		expect(config.fluxer.prefix).toBe("?");
 		expect(config.logLevel).toBe("debug");
+	});
+
+	test("warns about an unknown log level", () => {
+		process.env.LOG_LEVEL = "verbose";
+		const config = loadConfig();
+		expect(config.logLevel).toBe("info");
+		expect(config.warnings).toEqual(['Unknown LOG_LEVEL "verbose", using "info".']);
 	});
 
 	test("rejects invalid numbers with a readable message", () => {
@@ -89,6 +100,26 @@ describe("shared helpers", () => {
 		expect(pick(["a", "b"], () => 0)).toBe("a");
 		expect(pick(["a", "b"], () => 1)).toBe("b");
 		expect(() => pick([], () => 0)).toThrow();
+	});
+
+	test("the schema is migrated once and recorded", () => {
+		const directory = mkdtempSync(join(tmpdir(), "bear-bot-schema-"));
+		const path = join(directory, "bot.db");
+		const version = (db: ReturnType<typeof openDatabase>) =>
+			(db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+		try {
+			const first = openDatabase(path);
+			expect(version(first)).toBe(SCHEMA_VERSION);
+			// Simulate a database created before versioning existed.
+			first.exec("PRAGMA user_version = 0");
+			first.close();
+
+			const second = openDatabase(path);
+			expect(version(second)).toBe(SCHEMA_VERSION);
+			second.close();
+		} finally {
+			rmSync(directory, { recursive: true });
+		}
 	});
 
 	test("gather survives an RNG that returns exactly 1", () => {

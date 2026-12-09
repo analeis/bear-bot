@@ -26,9 +26,9 @@ export function createDenCommands({ economy }: CommandDeps): CommandDefinition[]
 							: "No active human encounter.",
 					].join("\n"),
 					[
-						{ name: "Hunt", value: status(den.remaining("hunt")), inline: true },
-						{ name: "Forage", value: status(den.remaining("forage")), inline: true },
-						{ name: "Daily supplies", value: status(den.remaining("daily")), inline: true },
+						{ name: "Hunt", value: status(den.cooldowns.hunt), inline: true },
+						{ name: "Forage", value: status(den.cooldowns.forage), inline: true },
+						{ name: "Daily supplies", value: status(den.cooldowns.daily), inline: true },
 						...(furnishings.length > 0
 							? [{ name: "Furnishings", value: furnishings.map(stackLabel).join("\n") }]
 							: []),

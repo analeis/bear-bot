@@ -47,6 +47,8 @@ export interface Config {
 	economy: EconomyConfig;
 	/** Log verbosity. */
 	logLevel: LogLevel;
+	/** Non-fatal problems found while reading the environment. */
+	warnings: string[];
 }
 
 function env(name: string): string | undefined {
@@ -66,9 +68,11 @@ function envNumber(name: string, fallback: number): number {
 	return parsed;
 }
 
-function envLogLevel(): LogLevel {
+function envLogLevel(warnings: string[]): LogLevel {
 	const raw = env("LOG_LEVEL")?.toLowerCase();
+	if (raw === undefined) return "info";
 	if (raw === "debug" || raw === "info" || raw === "warn" || raw === "error") return raw;
+	warnings.push(`Unknown LOG_LEVEL "${raw}", using "info".`);
 	return "info";
 }
 
@@ -78,6 +82,7 @@ function envLogLevel(): LogLevel {
  * @throws If a numeric variable is not a positive integer.
  */
 export function loadConfig(): Config {
+	const warnings: string[] = [];
 	return {
 		discord: {
 			token: env("DISCORD_TOKEN"),
@@ -100,6 +105,7 @@ export function loadConfig(): Config {
 			staminaMax: envNumber("STAMINA_MAX", 100),
 			staminaRegenIntervalMs: envNumber("STAMINA_REGEN_INTERVAL_MS", 60_000),
 		},
-		logLevel: envLogLevel(),
+		logLevel: envLogLevel(warnings),
+		warnings,
 	};
 }

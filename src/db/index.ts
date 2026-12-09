@@ -2,48 +2,76 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS dens (
-	scope TEXT NOT NULL,
-	user_id TEXT NOT NULL,
-	stamina INTEGER NOT NULL CHECK (stamina >= 0),
-	stamina_at INTEGER NOT NULL,
-	hunt_at INTEGER,
-	forage_at INTEGER,
-	daily_at INTEGER,
-	hunts INTEGER NOT NULL DEFAULT 0,
-	gold INTEGER NOT NULL DEFAULT 0 CHECK (gold >= 0),
-	amber INTEGER NOT NULL DEFAULT 0 CHECK (amber >= 0),
-	PRIMARY KEY (scope, user_id)
-) STRICT;
+/**
+ * SQLite storage. Bear-bot keeps everything in a single file so it can be
+ * deployed as a plain container with no external database to operate.
+ *
+ * The schema is versioned with `PRAGMA user_version`: append a migration to
+ * change it, never edit an existing one.
+ */
 
-CREATE TABLE IF NOT EXISTS resources (
-	scope TEXT NOT NULL,
-	user_id TEXT NOT NULL,
-	item TEXT NOT NULL,
-	qty INTEGER NOT NULL CHECK (qty >= 0),
-	PRIMARY KEY (scope, user_id, item),
-	FOREIGN KEY (scope, user_id) REFERENCES dens (scope, user_id)
-) STRICT;
+const MIGRATIONS: readonly string[] = [
+	`
+	CREATE TABLE IF NOT EXISTS dens (
+		scope TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		stamina INTEGER NOT NULL CHECK (stamina >= 0),
+		stamina_at INTEGER NOT NULL,
+		hunt_at INTEGER,
+		forage_at INTEGER,
+		daily_at INTEGER,
+		hunts INTEGER NOT NULL DEFAULT 0,
+		gold INTEGER NOT NULL DEFAULT 0 CHECK (gold >= 0),
+		amber INTEGER NOT NULL DEFAULT 0 CHECK (amber >= 0),
+		PRIMARY KEY (scope, user_id)
+	) STRICT;
 
-CREATE TABLE IF NOT EXISTS encounters (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	scope TEXT NOT NULL,
-	user_id TEXT NOT NULL,
-	kind TEXT NOT NULL,
-	expires_at INTEGER NOT NULL,
-	UNIQUE (scope, user_id),
-	FOREIGN KEY (scope, user_id) REFERENCES dens (scope, user_id)
-) STRICT;
+	CREATE TABLE IF NOT EXISTS resources (
+		scope TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		item TEXT NOT NULL,
+		qty INTEGER NOT NULL CHECK (qty >= 0),
+		PRIMARY KEY (scope, user_id, item),
+		FOREIGN KEY (scope, user_id) REFERENCES dens (scope, user_id)
+	) STRICT;
 
-CREATE INDEX IF NOT EXISTS dens_by_hunts ON dens (scope, hunts DESC, user_id);
-`;
+	CREATE TABLE IF NOT EXISTS encounters (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		scope TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		expires_at INTEGER NOT NULL,
+		UNIQUE (scope, user_id),
+		FOREIGN KEY (scope, user_id) REFERENCES dens (scope, user_id)
+	) STRICT;
+
+	CREATE INDEX IF NOT EXISTS dens_by_hunts ON dens (scope, hunts DESC, user_id);
+	`,
+];
+
+/** Applies any migrations the database has not seen yet. */
+function migrate(db: Database): void {
+	const row = db.query("PRAGMA user_version").get() as { user_version: number };
+	const current = row.user_version;
+
+	for (let version = current; version < MIGRATIONS.length; version += 1) {
+		const sql = MIGRATIONS[version];
+		if (!sql) continue;
+		db.transaction(() => {
+			db.exec(sql);
+			db.exec(`PRAGMA user_version = ${version + 1}`);
+		})();
+	}
+}
 
 export function openDatabase(path: string): Database {
 	if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
 
 	const db = new Database(path, { create: true });
 	db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
-	db.exec(SCHEMA);
+	migrate(db);
 	return db;
 }
+
+/** Number of schema migrations known to this build. */
+export const SCHEMA_VERSION = MIGRATIONS.length;

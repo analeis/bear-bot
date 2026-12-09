@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { loadConfig } from "./config.ts";
+import { type Config, loadConfig } from "./config.ts";
 import { createCommands } from "./core/commands/index.ts";
 import { Economy } from "./core/economy/economy.ts";
 import { GifService } from "./core/gif/service.ts";
@@ -10,7 +10,7 @@ import { DiscordAdapter } from "./platforms/discord.ts";
 import { FluxerAdapter } from "./platforms/fluxer.ts";
 import type { PlatformAdapter } from "./platforms/types.ts";
 
-let config: ReturnType<typeof loadConfig>;
+let config: Config;
 try {
 	config = loadConfig();
 } catch (error) {
@@ -19,6 +19,7 @@ try {
 }
 
 const logger = createLogger(config.logLevel);
+for (const warning of config.warnings) logger.warn(warning);
 
 if (!config.discord.token && !config.fluxer.token) {
 	logger.error("bear-bot needs DISCORD_TOKEN and/or FLUXER_TOKEN.");

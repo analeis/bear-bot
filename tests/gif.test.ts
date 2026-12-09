@@ -52,3 +52,23 @@ test("repeated searches reuse the cached result until it expires", async () => {
 	await gif.search("bear");
 	expect(calls).toBe(2);
 });
+
+test("failed lookups are not cached", async () => {
+	let klipyCalls = 0;
+	let succeed = false;
+	const gif = new GifService({
+		klipyAppKey: "test",
+		fetchImpl: async (request) => {
+			if (!request.startsWith("https://api.klipy.com")) return new Response(null, { status: 503 });
+			klipyCalls += 1;
+			return succeed
+				? Response.json({ data: { data: [{ file: { md: { gif: { url } } } }] } })
+				: new Response(null, { status: 503 });
+		},
+	});
+
+	expect(await gif.search("bear")).toBeNull();
+	succeed = true;
+	expect(await gif.search("bear")).not.toBeNull();
+	expect(klipyCalls).toBe(2);
+});

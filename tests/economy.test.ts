@@ -56,6 +56,7 @@ describe("woodland economy", () => {
 	test("cooldowns and stamina use the same clock", async () => {
 		const { hunt, play, economy, advance } = game();
 		await hunt();
+		expect(economy.den(bear).cooldowns.hunt).toBe(5 * 60_000);
 		expect(await play("hunt")).toContain("Ready in 5m");
 		advance(5.5);
 		expect(economy.den(bear).stamina).toBe(80);

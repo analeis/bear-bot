@@ -59,7 +59,9 @@ Every setting is optional except at least one platform token.
 
 On Fluxer, arguments go after the command: `!bear trade honey 2`,
 `!bear give trout @friend 2`, or `!bear encounter accept 42`. Run `!bear help`
-to see the command list.
+to see the command list. The `bear` namespace is optional (`!hunt` works too),
+and a few commands have aliases: `/top` for `/leaderboard`, and `/inv` or
+`/bag` for `/inventory`.
 
 ### Gold and Amber
 
@@ -112,7 +114,12 @@ bun run dev
 bun run typecheck
 bun run lint:check
 bun test
+bun run test:coverage
 ```
+
+The SQLite schema is versioned with `PRAGMA user_version`. To change it, append
+a migration to the `MIGRATIONS` array in `src/db/index.ts`; never edit an
+existing migration.
 
 Commands and economy rules live under `src/core`; the Discord and Fluxer adapters
 translate platform events and replies in `src/platforms`. CI checks the lockfile,

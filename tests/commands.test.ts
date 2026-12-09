@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { GifService } from "../src/core/gif/service.ts";
-import { toDiscordCommand, toDiscordEmbed } from "../src/platforms/discord.ts";
+import { readOptions, toDiscordCommand, toDiscordEmbed } from "../src/platforms/discord.ts";
 import {
 	extractUserId,
 	parseInvocation,
@@ -42,6 +42,16 @@ describe("command registry", () => {
 		const { registry } = createHarness();
 		const response = await run(registry, "help", {}, { platform: "fluxer", prefix: "?" });
 		expect(describeResponse(response)).toContain("?bear hunt");
+	});
+
+	test("the help output fits the discord embed limits", async () => {
+		const { registry } = createHarness();
+		const fields = (await run(registry, "help")).embeds?.[0]?.fields ?? [];
+		expect(fields.length).toBeGreaterThan(0);
+		for (const field of fields) {
+			expect(field.name.length).toBeLessThanOrEqual(256);
+			expect(field.value.length).toBeLessThanOrEqual(1024);
+		}
 	});
 
 	test("the help command describes a single command", async () => {
@@ -175,6 +185,33 @@ describe("discord command registration", () => {
 		}
 	});
 
+	test("interaction options are normalised", () => {
+		const reader = {
+			getString: (name: string) => (name === "query" ? "bear" : null),
+			getInteger: () => 3,
+			getNumber: () => 1.5,
+			getBoolean: () => true,
+			getUser: () => ({ id: "123456789" }),
+		};
+		expect(
+			readOptions(reader, [
+				{ name: "query", type: "string" },
+				{ name: "amount", type: "integer" },
+				{ name: "ratio", type: "number" },
+				{ name: "loud", type: "boolean" },
+				{ name: "user", type: "user" },
+				{ name: "missing", type: "string" },
+			]),
+		).toEqual({
+			query: "bear",
+			amount: 3,
+			ratio: 1.5,
+			loud: true,
+			user: "123456789",
+			missing: undefined,
+		});
+	});
+
 	test("commands are converted to the discord shape", () => {
 		const { registry } = createHarness();
 		const give = registry.get("give");
@@ -231,6 +268,8 @@ describe("fluxer prefix parsing", () => {
 			user: "123456789",
 			amount: 2,
 		});
+		// Unparseable input is kept so the registry can report it.
+		expect(parseOptions(["salmon", "banana"], give)).toMatchObject({ user: "banana" });
 	});
 
 	test("free text options capture the rest of the line", () => {

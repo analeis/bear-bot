@@ -15,7 +15,7 @@ import { createHelpCommand } from "./help.ts";
  */
 export function createCommands(deps: CommandDeps): CommandDefinition[] {
 	return [
-		...createFunCommands(deps),
+		...createFunCommands(),
 		createGifCommand(deps),
 		createHelpCommand(deps),
 		...createDenCommands(deps),

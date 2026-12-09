@@ -1,7 +1,6 @@
 import { randomFact } from "../content/facts.ts";
 import { randomJoke } from "../content/jokes.ts";
 import { pick } from "../content/random.ts";
-import type { CommandDeps } from "../deps.ts";
 import { COLORS, FOOTER_TEXT } from "../theme.ts";
 import type { CommandDefinition } from "../types.ts";
 
@@ -32,7 +31,7 @@ function randomFortune(rng: () => number = Math.random): string {
 	return pick(FORTUNES, rng);
 }
 
-export function createFunCommands(_deps: CommandDeps): CommandDefinition[] {
+export function createFunCommands(): CommandDefinition[] {
 	const fact: CommandDefinition = {
 		name: "fact",
 		description: "Share a random fact about bears.",

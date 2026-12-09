@@ -231,8 +231,8 @@ export function parseOptions(
 			case "user": {
 				const raw = args[index];
 				index += 1;
-				const id = extractUserId(raw);
-				values[option.name] = id ?? (raw === undefined ? undefined : false);
+				// Keep unparseable input as-is so the registry reports it.
+				values[option.name] = extractUserId(raw) ?? raw;
 				break;
 			}
 			case "integer":
@@ -270,7 +270,7 @@ export function extractUserId(raw: string | undefined): string | undefined {
 	if (!raw) return undefined;
 	const mention = raw.match(/^<@!?(\d+)>$/);
 	if (mention?.[1]) return mention[1];
-	if (/^\d{5,32}$/.test(raw)) return raw;
+	if (/^\d{1,20}$/.test(raw)) return raw;
 	return undefined;
 }
 

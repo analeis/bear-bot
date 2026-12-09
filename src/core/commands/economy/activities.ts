@@ -20,7 +20,7 @@ export function createActivityCommands({ economy }: CommandDeps): CommandDefinit
 			group: "economy",
 			async run(ctx) {
 				const result = economy.activity(accountFor(ctx), name);
-				if (result.wait !== undefined) {
+				if (result.kind === "cooldown") {
 					return card("🐾 Come back later", `Ready in ${formatDuration(result.wait)}.`);
 				}
 				const found = result.loot.map(stackLabel).join("\n");

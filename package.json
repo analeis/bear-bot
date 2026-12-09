@@ -10,7 +10,8 @@
 		"lint": "biome check --write",
 		"lint:check": "biome ci",
 		"format": "biome format --write",
-		"typecheck": "bunx tsc --noEmit --incremental"
+		"typecheck": "bunx tsc --noEmit --incremental",
+		"test:coverage": "bun test --coverage"
 	},
 	"dependencies": {
 		"@fluxerjs/core": "^3.3.0",

@@ -126,7 +126,7 @@ export class DiscordAdapter implements PlatformAdapter {
 				},
 				guildId: interaction.guildId ?? undefined,
 				channelId: interaction.channelId,
-				options: readOptions(interaction, definition.options ?? []),
+				options: readOptions(interaction.options, definition.options ?? []),
 			};
 
 			const response = await this.registry.run(ctx);
@@ -229,37 +229,38 @@ function resolveDisplayName(interaction: ChatInputCommandInteraction): string {
 	return interaction.user.globalName ?? interaction.user.username;
 }
 
-/** Reads the options of a Discord interaction into the shared option map. */
-function readOptions(
-	interaction: ChatInputCommandInteraction,
-	options: readonly {
-		name: string;
-		type: CommandOption["type"];
-		required?: boolean;
-	}[],
+/** The subset of Discord's option resolver bear-bot relies on. */
+export interface OptionReader {
+	getString(name: string, required?: boolean): string | null;
+	getInteger(name: string, required?: boolean): number | null;
+	getNumber(name: string, required?: boolean): number | null;
+	getBoolean(name: string, required?: boolean): boolean | null;
+	getUser(name: string, required?: boolean): { id: string } | null;
+}
+
+/** Reads resolved Discord options into the shared option map. */
+export function readOptions(
+	reader: OptionReader,
+	options: readonly Pick<CommandOption, "name" | "type" | "required">[],
 ): Record<string, OptionValue | undefined> {
 	const values: Record<string, OptionValue | undefined> = {};
 
 	for (const option of options) {
 		switch (option.type) {
 			case "string":
-				values[option.name] =
-					interaction.options.getString(option.name, option.required) ?? undefined;
+				values[option.name] = reader.getString(option.name, option.required) ?? undefined;
 				break;
 			case "integer":
-				values[option.name] =
-					interaction.options.getInteger(option.name, option.required) ?? undefined;
+				values[option.name] = reader.getInteger(option.name, option.required) ?? undefined;
 				break;
 			case "number":
-				values[option.name] =
-					interaction.options.getNumber(option.name, option.required) ?? undefined;
+				values[option.name] = reader.getNumber(option.name, option.required) ?? undefined;
 				break;
 			case "boolean":
-				values[option.name] =
-					interaction.options.getBoolean(option.name, option.required) ?? undefined;
+				values[option.name] = reader.getBoolean(option.name, option.required) ?? undefined;
 				break;
 			case "user":
-				values[option.name] = interaction.options.getUser(option.name, option.required)?.id;
+				values[option.name] = reader.getUser(option.name, option.required)?.id;
 				break;
 		}
 	}
