@@ -4,6 +4,7 @@ import type { Logger } from "../core/logger.ts";
 import type { CommandRegistry } from "../core/registry.ts";
 import { COLORS, FOOTER_TEXT } from "../core/theme.ts";
 import type { BotEmbed, CommandContext, CommandDefinition, OptionValue } from "../core/types.ts";
+import { applyEmbed } from "./embed.ts";
 import type { PlatformAdapter } from "./types.ts";
 
 /** Names that can be used in front of a command, e.g. `!bear hunt`. */
@@ -124,7 +125,6 @@ export class FluxerAdapter implements PlatformAdapter {
 			guildId: message.guildId ?? undefined,
 			channelId: message.channelId,
 			options,
-			raw: message,
 		};
 
 		try {
@@ -277,34 +277,6 @@ export function extractUserId(raw: string | undefined): string | undefined {
 /** Converts a shared embed into a Fluxer embed. */
 export function toFluxerEmbed(embed: BotEmbed): EmbedBuilder {
 	const builder = new EmbedBuilder();
-	if (embed.title) builder.setTitle(embed.title);
-	if (embed.description) builder.setDescription(embed.description);
-	if (embed.url) builder.setURL(embed.url);
-	if (typeof embed.color === "number") builder.setColor(embed.color);
-	if (embed.timestamp) builder.setTimestamp(new Date(embed.timestamp));
-	if (embed.footer) {
-		builder.setFooter({
-			text: embed.footer.text,
-			...(embed.footer.iconUrl ? { iconURL: embed.footer.iconUrl } : {}),
-		});
-	}
-	if (embed.author) {
-		builder.setAuthor({
-			name: embed.author.name,
-			...(embed.author.iconUrl ? { iconURL: embed.author.iconUrl } : {}),
-			...(embed.author.url ? { url: embed.author.url } : {}),
-		});
-	}
-	if (embed.image) builder.setImage(embed.image.url);
-	if (embed.thumbnail) builder.setThumbnail(embed.thumbnail.url);
-	if (embed.fields && embed.fields.length > 0) {
-		builder.setFields(
-			...embed.fields.map((field) => ({
-				name: field.name,
-				value: field.value,
-				inline: field.inline ?? false,
-			})),
-		);
-	}
+	applyEmbed(builder, embed, (fields) => builder.setFields(...fields));
 	return builder;
 }

@@ -31,13 +31,18 @@ export function gather(activity: Activity, random: () => number): Stack[] {
 			{ item: "honey", qty: 1 },
 		];
 
-	let roll = random() * 100;
-	for (const [item, weight] of POOLS[activity]) {
+	const pool = POOLS[activity];
+	// A custom RNG may return exactly 1, which would otherwise fall off the
+	// end of the weighted table.
+	const unit = Math.min(0.999_999, Math.max(0, random()));
+	let roll = unit * 100;
+	for (const [item, weight] of pool) {
 		roll -= weight;
 		if (roll < 0) {
 			const qty = weight === 1 ? 1 : 1 + Math.floor(random() * 3);
 			return [{ item, qty }];
 		}
 	}
-	throw new Error(`Invalid loot roll for ${activity}`);
+	const last = pool[pool.length - 1];
+	return last ? [{ item: last[0], qty: 1 }] : [];
 }

@@ -1,6 +1,6 @@
 import type { CommandDeps } from "../deps.ts";
 import { COLORS, FOOTER_TEXT, usageFor } from "../theme.ts";
-import type { CommandContext, CommandDefinition, CommandGroup } from "../types.ts";
+import type { BotEmbed, CommandContext, CommandDefinition, CommandGroup } from "../types.ts";
 
 const GROUP_TITLES: Record<CommandGroup, string> = {
 	fun: "🐻 Fun",
@@ -77,17 +77,8 @@ export function createHelpCommand(deps: CommandDeps): CommandDefinition {
 	};
 }
 
-function describeCommand(
-	definition: CommandDefinition,
-	ctx: CommandContext,
-): {
-	title: string;
-	description: string;
-	color: number;
-	fields?: { name: string; value: string; inline?: boolean }[];
-	footer: { text: string };
-} {
-	const fields: { name: string; value: string; inline?: boolean }[] = [
+function describeCommand(definition: CommandDefinition, ctx: CommandContext): BotEmbed {
+	const fields: NonNullable<BotEmbed["fields"]> = [
 		{ name: "Usage", value: `\`${usageFor(ctx, definition.name)}\``, inline: true },
 		{ name: "Group", value: GROUP_TITLES[definition.group], inline: true },
 	];

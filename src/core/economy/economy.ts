@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite";
-import { STAMINA_MAX, STAMINA_REGEN_INTERVAL_MS } from "../../config.ts";
 import { ENCOUNTER_LIFETIME, ENCOUNTERS, rollEncounter } from "./encounters.ts";
 import {
 	BARTER,
@@ -37,11 +36,18 @@ export interface Encounter {
 export interface EconomyOptions {
 	now?: () => number;
 	random?: () => number;
+	/** Maximum stamina, defaults to 100. */
+	staminaMax?: number;
+	/** Milliseconds per stamina point, defaults to 60 seconds. */
+	staminaRegenIntervalMs?: number;
 }
 
 export class EconomyError extends Error {}
 
 const ACTIVITY_COLUMN = { hunt: "hunt_at", forage: "forage_at", daily: "daily_at" } as const;
+
+const DEFAULT_STAMINA_MAX = 100;
+const DEFAULT_STAMINA_REGEN_INTERVAL_MS = 60_000;
 
 function validateAmount(amount: number): void {
 	if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_AMOUNT) {
@@ -50,7 +56,8 @@ function validateAmount(amount: number): void {
 }
 
 export class Economy {
-	readonly staminaMax = STAMINA_MAX;
+	readonly staminaMax: number;
+	private readonly regenIntervalMs: number;
 	private readonly now: () => number;
 	private readonly random: () => number;
 
@@ -58,6 +65,8 @@ export class Economy {
 		private readonly db: Database,
 		options: EconomyOptions = {},
 	) {
+		this.staminaMax = options.staminaMax ?? DEFAULT_STAMINA_MAX;
+		this.regenIntervalMs = options.staminaRegenIntervalMs ?? DEFAULT_STAMINA_REGEN_INTERVAL_MS;
 		this.now = options.now ?? Date.now;
 		this.random = options.random ?? Math.random;
 	}
@@ -81,11 +90,11 @@ export class Economy {
 	}
 
 	private staminaAt(den: DenRow, now: number) {
-		const ticks = Math.floor(Math.max(0, now - den.stamina_at) / STAMINA_REGEN_INTERVAL_MS);
+		const ticks = Math.floor(Math.max(0, now - den.stamina_at) / this.regenIntervalMs);
 		const stamina = Math.min(this.staminaMax, den.stamina + ticks);
 		return {
 			stamina,
-			clock: stamina === this.staminaMax ? now : den.stamina_at + ticks * STAMINA_REGEN_INTERVAL_MS,
+			clock: stamina === this.staminaMax ? now : den.stamina_at + ticks * this.regenIntervalMs,
 		};
 	}
 
@@ -237,13 +246,18 @@ export class Economy {
 			.get(scope, userId, now);
 	}
 
+	/** Removes expired encounters, including rows of bears that never came back. */
+	pruneExpired(now = this.now()): number {
+		return this.db.query("DELETE FROM encounters WHERE expires_at <= ?").run(now).changes;
+	}
+
 	private maybeOpenEncounter(account: Account, now: number): Encounter | undefined {
+		this.db
+			.query("DELETE FROM encounters WHERE scope = ? AND user_id = ? AND expires_at <= ?")
+			.run(account.scope, account.userId, now);
 		if (this.encounter(account, now)) return undefined;
 		const kind = rollEncounter(this.random);
 		if (!kind) return undefined;
-		this.db
-			.query("DELETE FROM encounters WHERE scope = ? AND user_id = ?")
-			.run(account.scope, account.userId);
 		return (
 			this.db
 				.query<Encounter, [string, string, string, number]>(

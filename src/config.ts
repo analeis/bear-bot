@@ -6,6 +6,8 @@
  * both at the same time.
  */
 
+import type { LogLevel } from "./core/logger.ts";
+
 export interface DiscordConfig {
 	token?: string;
 	applicationId?: string;
@@ -29,14 +31,22 @@ export interface GifConfig {
 	customerId: string;
 }
 
+export interface EconomyConfig {
+	/** Maximum stamina a bear can hold. */
+	staminaMax: number;
+	/** Milliseconds needed to regenerate one stamina point. */
+	staminaRegenIntervalMs: number;
+}
+
 export interface Config {
 	discord: DiscordConfig;
 	fluxer: FluxerConfig;
 	/** Path of the SQLite database file. */
 	databasePath: string;
 	gif: GifConfig;
+	economy: EconomyConfig;
 	/** Log verbosity. */
-	logLevel: "debug" | "info" | "warn" | "error";
+	logLevel: LogLevel;
 }
 
 function env(name: string): string | undefined {
@@ -56,12 +66,17 @@ function envNumber(name: string, fallback: number): number {
 	return parsed;
 }
 
-function envLogLevel(): Config["logLevel"] {
+function envLogLevel(): LogLevel {
 	const raw = env("LOG_LEVEL")?.toLowerCase();
 	if (raw === "debug" || raw === "info" || raw === "warn" || raw === "error") return raw;
 	return "info";
 }
 
+/**
+ * Reads the configuration from the environment.
+ *
+ * @throws If a numeric variable is not a positive integer.
+ */
 export function loadConfig(): Config {
 	return {
 		discord: {
@@ -81,12 +96,10 @@ export function loadConfig(): Config {
 			giphyApiKey: env("GIPHY_API_KEY"),
 			customerId: env("GIF_CUSTOMER_ID") ?? "bear-bot",
 		},
+		economy: {
+			staminaMax: envNumber("STAMINA_MAX", 100),
+			staminaRegenIntervalMs: envNumber("STAMINA_REGEN_INTERVAL_MS", 60_000),
+		},
 		logLevel: envLogLevel(),
 	};
 }
-
-/** How often stamina regenerates, in milliseconds per point. */
-export const STAMINA_REGEN_INTERVAL_MS = envNumber("STAMINA_REGEN_INTERVAL_MS", 60_000);
-
-/** Maximum stamina a bear can hold. */
-export const STAMINA_MAX = envNumber("STAMINA_MAX", 100);

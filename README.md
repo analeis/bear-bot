@@ -18,8 +18,26 @@ them in a test server. Fluxer uses prefix commands such as `!bear hunt` or `!hun
 `FLUXER_PREFIX` replaces the `!`. The bot can serve both platforms in one process.
 
 SQLite stores an independent economy for each platform and server. Direct messages
-use a separate economy on each platform. The default database is `data/bear-bot.db`;
-see [`.env.example`](.env.example) for other settings.
+use a separate economy on each platform. The default database is `data/bear-bot.db`.
+
+### Environment
+
+Every setting is optional except at least one platform token.
+
+| Variable                                          | Default              | Meaning                                      |
+| ------------------------------------------------- | -------------------- | -------------------------------------------- |
+| `DISCORD_TOKEN`                                   | –                    | Discord bot token                            |
+| `DISCORD_APPLICATION_ID`                          | looked up            | Discord application id                       |
+| `DISCORD_GUILD_ID`                                | –                    | Register commands to one guild (development) |
+| `FLUXER_TOKEN`                                    | –                    | Fluxer bot token                             |
+| `FLUXER_PREFIX`                                   | `!`                  | Prefix for Fluxer commands                   |
+| `FLUXER_API_URL`                                  | hosted               | Self-hosted Fluxer instance                  |
+| `DATABASE_PATH`                                   | `./data/bear-bot.db` | SQLite file                                  |
+| `KLIPY_APP_KEY`, `TENOR_API_KEY`, `GIPHY_API_KEY` | –                    | Optional GIF providers                       |
+| `GIF_CUSTOMER_ID`                                 | `bear-bot`           | Customer id sent to the GIF providers        |
+| `STAMINA_MAX`                                     | `100`                | Maximum stamina                              |
+| `STAMINA_REGEN_INTERVAL_MS`                       | `60000`              | Milliseconds per stamina point               |
+| `LOG_LEVEL`                                       | `info`               | `debug`, `info`, `warn` or `error`           |
 
 ## Commands
 
@@ -98,4 +116,5 @@ bun test
 
 Commands and economy rules live under `src/core`; the Discord and Fluxer adapters
 translate platform events and replies in `src/platforms`. CI checks the lockfile,
-types, lint, and tests, and builds the Docker image.
+types, lint, and tests, builds the Docker image, and evaluates and builds the Nix
+flake.

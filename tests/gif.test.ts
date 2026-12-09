@@ -30,3 +30,25 @@ test("configured providers and keyless fallback share a deadline", async () => {
 	expect(signals.size).toBe(1);
 	expect([...signals][0]).toBeInstanceOf(AbortSignal);
 });
+
+test("repeated searches reuse the cached result until it expires", async () => {
+	let calls = 0;
+	let now = 0;
+	const gif = new GifService({
+		klipyAppKey: "test",
+		now: () => now,
+		cacheTtlMs: 1000,
+		fetchImpl: async () => {
+			calls += 1;
+			return Response.json({ data: { data: [{ file: { md: { gif: { url } } } }] } });
+		},
+	});
+
+	await gif.search("bear");
+	await gif.search("BEAR");
+	expect(calls).toBe(1);
+
+	now = 1001;
+	await gif.search("bear");
+	expect(calls).toBe(2);
+});

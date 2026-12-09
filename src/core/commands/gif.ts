@@ -2,7 +2,13 @@ import type { CommandDeps } from "../deps.ts";
 import { COLORS, FOOTER_TEXT } from "../theme.ts";
 import type { CommandDefinition } from "../types.ts";
 
+/** Minimum time between GIF searches for one user. */
+const THROTTLE_MS = 3_000;
+
 export function createGifCommand(deps: CommandDeps): CommandDefinition {
+	// In-memory per-user throttle; it only needs to survive the process.
+	const lastUse = new Map<string, number>();
+
 	return {
 		name: "gif",
 		description: "Fetch a bear GIF.",
@@ -19,6 +25,18 @@ export function createGifCommand(deps: CommandDeps): CommandDefinition {
 			},
 		],
 		async run(ctx) {
+			const now = Date.now();
+			for (const [userId, at] of lastUse) {
+				if (now - at >= THROTTLE_MS) lastUse.delete(userId);
+			}
+			if (now - (lastUse.get(ctx.user.id) ?? 0) < THROTTLE_MS) {
+				return {
+					content: "Slow down a little; the bear needs to breathe.",
+					ephemeral: true,
+				};
+			}
+			lastUse.set(ctx.user.id, now);
+
 			const raw = ctx.options.query;
 			const query = typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : "bear";
 			const result = await deps.gif.search(query);

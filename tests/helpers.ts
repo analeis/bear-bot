@@ -6,12 +6,14 @@ import type { CommandContext, CommandResponse } from "../src/core/types.ts";
 import { openDatabase } from "../src/db/index.ts";
 
 /** Builds a registry backed by an in-memory database. */
-export function createHarness(options: EconomyOptions = {}) {
+export function createHarness(options: EconomyOptions = {}, gifService?: GifService) {
 	const db = openDatabase(":memory:");
 	const economy = new Economy(db, options);
-	const gif = new GifService({
-		fetchImpl: async () => new Response(JSON.stringify({}), { status: 200 }),
-	});
+	const gif =
+		gifService ??
+		new GifService({
+			fetchImpl: async () => new Response(JSON.stringify({}), { status: 200 }),
+		});
 
 	let registry: CommandRegistry | undefined;
 	const deps = {

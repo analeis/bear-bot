@@ -1,5 +1,7 @@
 /** Bear facts for the `/fact` command. */
 
+import { pick } from "./random.ts";
+
 export const BEAR_FACTS: readonly string[] = [
 	"Bears can climb trees surprisingly well. Black bears have been filmed climbing 30-metre pine trunks to escape humans.",
 	"The sun bear of Southeast Asia has the shortest snout of any bear species and the longest tongue relative to its body size.",
@@ -57,6 +59,5 @@ export const BEAR_FACTS: readonly string[] = [
 ];
 
 export function randomFact(rng: () => number = Math.random): string {
-	const index = Math.floor(rng() * BEAR_FACTS.length) % BEAR_FACTS.length;
-	return BEAR_FACTS[index] as string;
+	return pick(BEAR_FACTS, rng);
 }

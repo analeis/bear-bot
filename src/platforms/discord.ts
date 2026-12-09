@@ -22,6 +22,7 @@ import type {
 	CommandOption,
 	OptionValue,
 } from "../core/types.ts";
+import { applyEmbed } from "./embed.ts";
 import type { PlatformAdapter } from "./types.ts";
 
 /**
@@ -126,7 +127,6 @@ export class DiscordAdapter implements PlatformAdapter {
 				guildId: interaction.guildId ?? undefined,
 				channelId: interaction.channelId,
 				options: readOptions(interaction, definition.options ?? []),
-				raw: interaction,
 			};
 
 			const response = await this.registry.run(ctx);
@@ -229,7 +229,8 @@ function resolveDisplayName(interaction: ChatInputCommandInteraction): string {
 	return interaction.user.globalName ?? interaction.user.username;
 }
 
-/** Reads the options of a Discord interaction into the shared option map. */ function readOptions(
+/** Reads the options of a Discord interaction into the shared option map. */
+function readOptions(
 	interaction: ChatInputCommandInteraction,
 	options: readonly {
 		name: string;
@@ -269,34 +270,6 @@ function resolveDisplayName(interaction: ChatInputCommandInteraction): string {
 /** Converts a shared embed into a Discord embed. */
 export function toDiscordEmbed(embed: BotEmbed): EmbedBuilder {
 	const builder = new EmbedBuilder();
-	if (embed.title) builder.setTitle(embed.title);
-	if (embed.description) builder.setDescription(embed.description);
-	if (embed.url) builder.setURL(embed.url);
-	if (typeof embed.color === "number") builder.setColor(embed.color);
-	if (embed.timestamp) builder.setTimestamp(new Date(embed.timestamp));
-	if (embed.footer) {
-		builder.setFooter({
-			text: embed.footer.text,
-			...(embed.footer.iconUrl ? { iconURL: embed.footer.iconUrl } : {}),
-		});
-	}
-	if (embed.author) {
-		builder.setAuthor({
-			name: embed.author.name,
-			...(embed.author.iconUrl ? { iconURL: embed.author.iconUrl } : {}),
-			...(embed.author.url ? { url: embed.author.url } : {}),
-		});
-	}
-	if (embed.image) builder.setImage(embed.image.url);
-	if (embed.thumbnail) builder.setThumbnail(embed.thumbnail.url);
-	if (embed.fields && embed.fields.length > 0) {
-		builder.addFields(
-			embed.fields.map((field) => ({
-				name: field.name,
-				value: field.value,
-				inline: field.inline ?? false,
-			})),
-		);
-	}
+	applyEmbed(builder, embed, (fields) => builder.addFields(fields));
 	return builder;
 }

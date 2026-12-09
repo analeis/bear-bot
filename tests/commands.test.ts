@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { toDiscordCommand } from "../src/platforms/discord.ts";
-import { extractUserId, parseInvocation, parseOptions } from "../src/platforms/fluxer.ts";
+import { GifService } from "../src/core/gif/service.ts";
+import { toDiscordCommand, toDiscordEmbed } from "../src/platforms/discord.ts";
+import {
+	extractUserId,
+	parseInvocation,
+	parseOptions,
+	toFluxerEmbed,
+} from "../src/platforms/fluxer.ts";
 import { createHarness, describeResponse, run } from "./helpers.ts";
 
 describe("command registry", () => {
@@ -36,6 +42,115 @@ describe("command registry", () => {
 		const { registry } = createHarness();
 		const response = await run(registry, "help", {}, { platform: "fluxer", prefix: "?" });
 		expect(describeResponse(response)).toContain("?bear hunt");
+	});
+
+	test("the help command describes a single command", async () => {
+		const { registry } = createHarness();
+		const response = await run(registry, "help", { command: "give" });
+		const text = describeResponse(response);
+		expect(text).toContain("/give");
+		expect(text).toContain("`user` (user, required)");
+	});
+
+	test("the gif command reports a miss and shows a hit", async () => {
+		const miss = await run(createHarness().registry, "gif", { query: "bear" });
+		expect(describeResponse(miss)).toContain("No luck");
+
+		const gif = new GifService({
+			klipyAppKey: "test",
+			fetchImpl: async () =>
+				Response.json({
+					data: {
+						data: [
+							{
+								title: "Dancing bear",
+								file: { md: { gif: { url: "https://static.klipy.com/bear.gif" } } },
+							},
+						],
+					},
+				}),
+		});
+		const hit = await run(createHarness({}, gif).registry, "gif", { query: "bear" });
+		const embed = hit.embeds?.[0];
+		expect(embed?.title).toContain("Dancing bear");
+		expect(embed?.image?.url).toBe("https://static.klipy.com/bear.gif");
+	});
+
+	test("the gif command is throttled per user", async () => {
+		const { registry } = createHarness();
+		await run(registry, "gif", {});
+		expect(describeResponse(await run(registry, "gif", {}))).toContain("Slow down");
+	});
+
+	test("registry errors are ephemeral", async () => {
+		const { registry } = createHarness();
+		expect((await run(registry, "nope")).ephemeral).toBe(true);
+		expect((await run(registry, "give", {})).ephemeral).toBe(true);
+	});
+});
+
+describe("option validation", () => {
+	test("required options, choices, bounds and defaults", async () => {
+		const { db, registry } = createHarness();
+		expect(describeResponse(await run(registry, "give", {}))).toContain("Missing `item`");
+		expect(describeResponse(await run(registry, "trade", { offer: "dragon" }))).toContain(
+			"Invalid `offer`",
+		);
+		expect(describeResponse(await run(registry, "leaderboard", { limit: 0 }))).toContain(
+			"Invalid `limit`",
+		);
+
+		// The amount option falls back to its default of 1.
+		db.exec(`INSERT INTO dens (scope, user_id, stamina, stamina_at)
+			VALUES ('discord:guild-1', 'user-1', 100, 0)`);
+		db.exec(`INSERT INTO resources (scope, user_id, item, qty)
+			VALUES ('discord:guild-1', 'user-1', 'berries', 2)`);
+		expect(
+			describeResponse(await run(registry, "give", { item: "berries", user: "123456789" })),
+		).toContain("1 × Wild Berries");
+	});
+});
+
+describe("embed conversion", () => {
+	const embed = {
+		title: "Title",
+		description: "Description",
+		url: "https://example.com",
+		color: 0x8b5a2b,
+		timestamp: "2026-01-02T03:04:05.000Z",
+		footer: { text: "Footer", iconUrl: "https://example.com/icon.png" },
+		author: { name: "Author", iconUrl: "https://example.com/a.png", url: "https://example.com" },
+		image: { url: "https://example.com/image.png" },
+		thumbnail: { url: "https://example.com/thumb.png" },
+		fields: [{ name: "Field", value: "Value", inline: true }],
+	};
+
+	test("discord embeds keep every field", () => {
+		const data = toDiscordEmbed(embed).toJSON();
+		expect(data).toMatchObject({
+			title: "Title",
+			description: "Description",
+			url: "https://example.com",
+			color: 0x8b5a2b,
+			footer: { text: "Footer", icon_url: "https://example.com/icon.png" },
+			author: { name: "Author", icon_url: "https://example.com/a.png", url: "https://example.com" },
+			image: { url: "https://example.com/image.png" },
+			thumbnail: { url: "https://example.com/thumb.png" },
+			fields: [{ name: "Field", value: "Value", inline: true }],
+		});
+	});
+
+	test("fluxer embeds keep every field", () => {
+		const data = toFluxerEmbed(embed).data;
+		expect(data).toMatchObject({
+			title: "Title",
+			description: "Description",
+			url: "https://example.com",
+			color: 0x8b5a2b,
+			fields: [{ name: "Field", value: "Value", inline: true }],
+		});
+		expect(data.footer?.text).toBe("Footer");
+		expect(data.image?.url).toBe("https://example.com/image.png");
 	});
 });
 
@@ -153,6 +268,17 @@ describe("fluxer prefix parsing", () => {
 		expect(describeResponse(await run(registry, definition.name, options))).toContain(
 			"Invalid `limit`",
 		);
+	});
+
+	test("encounter decisions need both parts", async () => {
+		const { registry } = createHarness();
+		expect(describeResponse(await run(registry, "encounter", { choice: "accept" }))).toContain(
+			"Include the encounter number",
+		);
+		expect(describeResponse(await run(registry, "encounter", { id: 7 }))).toContain(
+			"Choose accept or leave",
+		);
+		expect(describeResponse(await run(registry, "encounter"))).toContain("Quiet trails");
 	});
 
 	test("user mentions are converted to ids", () => {

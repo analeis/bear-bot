@@ -123,6 +123,16 @@ describe("human encounters", () => {
 		}
 	});
 
+	test("expired encounters can be pruned", async () => {
+		const { economy, advance, hunt } = game(0.01);
+		await hunt();
+		expect(economy.encounter(bear)).not.toBeNull();
+		advance(30);
+		expect(economy.pruneExpired()).toBe(1);
+		expect(economy.encounter(bear)).toBeNull();
+		expect(economy.pruneExpired()).toBe(0);
+	});
+
 	test("acceptance rolls back the resource cost if crediting Gold fails", async () => {
 		const { db, hunt, play, economy } = game(0.05);
 		await hunt();

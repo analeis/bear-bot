@@ -72,7 +72,6 @@ export interface BotAttachment {
 	url: string;
 	/** File name shown to the user. */
 	name: string;
-	description?: string;
 }
 
 export interface CommandResponse {
@@ -106,8 +105,6 @@ export interface CommandContext {
 	channelId: string;
 	/** Normalised option values keyed by option name. */
 	options: Record<string, OptionValue | undefined>;
-	/** The native platform payload, for adapter specific features. */
-	raw?: unknown;
 }
 
 export type CommandGroup = "fun" | "economy";

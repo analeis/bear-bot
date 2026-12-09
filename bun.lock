@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "aleis",
+      "name": "bear-bot",
       "dependencies": {
         "@fluxerjs/core": "^3.3.0",
         "discord.js": "^14.28.1",

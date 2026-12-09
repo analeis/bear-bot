@@ -10,7 +10,14 @@ import { DiscordAdapter } from "./platforms/discord.ts";
 import { FluxerAdapter } from "./platforms/fluxer.ts";
 import type { PlatformAdapter } from "./platforms/types.ts";
 
-const config = loadConfig();
+let config: ReturnType<typeof loadConfig>;
+try {
+	config = loadConfig();
+} catch (error) {
+	console.error(`🐻 Configuration error: ${error instanceof Error ? error.message : error}`);
+	process.exit(1);
+}
+
 const logger = createLogger(config.logLevel);
 
 if (!config.discord.token && !config.fluxer.token) {
@@ -19,7 +26,11 @@ if (!config.discord.token && !config.fluxer.token) {
 }
 
 const database = openDatabase(config.databasePath);
-const economy = new Economy(database);
+const economy = new Economy(database, {
+	staminaMax: config.economy.staminaMax,
+	staminaRegenIntervalMs: config.economy.staminaRegenIntervalMs,
+});
+economy.pruneExpired();
 const gif = new GifService({
 	klipyAppKey: config.gif.klipyAppKey,
 	tenorApiKey: config.gif.tenorApiKey,

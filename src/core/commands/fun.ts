@@ -1,5 +1,6 @@
 import { randomFact } from "../content/facts.ts";
 import { randomJoke } from "../content/jokes.ts";
+import { pick } from "../content/random.ts";
 import type { CommandDeps } from "../deps.ts";
 import { COLORS, FOOTER_TEXT } from "../theme.ts";
 import type { CommandDefinition } from "../types.ts";
@@ -9,14 +10,14 @@ const FORTUNES: readonly string[] = [
 	"A salmon is watching you. It wants to be caught.",
 	"Honey is worth more than gold this week. Invest.",
 	"Your fortune: a bear's belly is a clock, and yours says snack time.",
-	"A rival bear is watching your stash. Spend your coins quickly.",
+	"A rival bear is watching your stash. Hide it well.",
 	"The trout are biting. Bring a sharp claw.",
 	"Fortune favours the bold. Fortify the den.",
 	"You will find honey within three days of asking.",
 	"A storm is coming: stay in the den and eat your reserves.",
 	"A visitor will bring you a gift of berries.",
 	"Your next hunt will be legendary. Probably.",
-	"Someone in the den owes you coins. Ask about it.",
+	"Someone in the den owes you a fish. Ask about it.",
 	"The bees are calm today. A good day for honey.",
 	"Two bears are talking about you. It is not gossip, it is planning.",
 	"Patience pays. So does a very large salmon.",
@@ -28,8 +29,7 @@ const FORTUNES: readonly string[] = [
 ];
 
 function randomFortune(rng: () => number = Math.random): string {
-	const index = Math.floor(rng() * FORTUNES.length) % FORTUNES.length;
-	return FORTUNES[index] as string;
+	return pick(FORTUNES, rng);
 }
 
 export function createFunCommands(_deps: CommandDeps): CommandDefinition[] {

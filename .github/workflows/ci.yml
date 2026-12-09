@@ -53,3 +53,20 @@ jobs:
           tags: bear-bot:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  nix:
+    name: Nix flake
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Evaluate the flake
+        run: nix flake check --no-build
+
+      - name: Build the package
+        run: nix build .#bear-bot

@@ -22,6 +22,10 @@ export interface GifServiceOptions {
 	customerId?: string;
 	fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
 	timeoutMs?: number;
+	/** Clock used by the result cache, defaults to `Date.now`. */
+	now?: () => number;
+	/** How long a search result is reused, defaults to five minutes. */
+	cacheTtlMs?: number;
 }
 
 const USER_AGENT =
@@ -31,17 +35,39 @@ function isGifUrl(url: string): boolean {
 	return /\.gif(\?|$)/i.test(url);
 }
 
+const CACHE_LIMIT = 100;
+
 export class GifService {
 	private readonly fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
 	private readonly timeoutMs: number;
+	private readonly now: () => number;
+	private readonly cacheTtlMs: number;
+	private readonly cache = new Map<string, { result: GifResult | null; expiresAt: number }>();
 
 	constructor(private readonly options: GifServiceOptions = {}) {
 		this.fetchImpl = options.fetchImpl ?? fetch;
 		this.timeoutMs = options.timeoutMs ?? 8_000;
+		this.now = options.now ?? Date.now;
+		this.cacheTtlMs = options.cacheTtlMs ?? 5 * 60_000;
 	}
 
-	/** Searches for a GIF matching the query. */
+	/** Searches for a GIF matching the query, reusing recent results. */
 	async search(query: string): Promise<GifResult | null> {
+		const key = query.trim().toLowerCase();
+		const now = this.now();
+		const cached = this.cache.get(key);
+		if (cached && cached.expiresAt > now) return cached.result;
+
+		const result = await this.fetchGif(query);
+		this.cache.set(key, { result, expiresAt: now + this.cacheTtlMs });
+		if (this.cache.size > CACHE_LIMIT) {
+			const oldest = this.cache.keys().next().value;
+			if (oldest !== undefined) this.cache.delete(oldest);
+		}
+		return result;
+	}
+
+	private async fetchGif(query: string): Promise<GifResult | null> {
 		const signal = AbortSignal.timeout(this.timeoutMs);
 		const providers: (() => Promise<GifResult | null>)[] = [];
 

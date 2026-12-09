@@ -1,5 +1,7 @@
 /** Bear jokes for the `/joke` command. */
 
+import { pick } from "./random.ts";
+
 export const BEAR_JOKES: readonly string[] = [
 	"Why don't bears ever read books? Because they already know the ending, it's a grizzly ending.",
 	"What do you call a bear with no claws? A gummy bear.",
@@ -48,6 +50,5 @@ export const BEAR_JOKES: readonly string[] = [
 ];
 
 export function randomJoke(rng: () => number = Math.random): string {
-	const index = Math.floor(rng() * BEAR_JOKES.length) % BEAR_JOKES.length;
-	return BEAR_JOKES[index] as string;
+	return pick(BEAR_JOKES, rng);
 }

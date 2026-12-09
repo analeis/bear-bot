@@ -1,3 +1,5 @@
+import { EconomyError } from "./economy/economy.ts";
+import type { Logger } from "./logger.ts";
 import { COLORS, FOOTER_TEXT, usageFor } from "./theme.ts";
 import type { BotEmbed, CommandContext, CommandDefinition, CommandResponse } from "./types.ts";
 
@@ -41,13 +43,9 @@ export class CommandRegistry {
 	async run(ctx: CommandContext): Promise<CommandResponse> {
 		const definition = this.get(ctx.command);
 		if (!definition) {
-			return {
-				embeds: [
-					errorEmbed(
-						`That command does not exist. Try \`${usageFor(ctx, "help")}\` to see what this bear can do.`,
-					),
-				],
-			};
+			return fail(
+				`That command does not exist. Try \`${usageFor(ctx, "help")}\` to see what this bear can do.`,
+			);
 		}
 
 		try {
@@ -56,7 +54,7 @@ export class CommandRegistry {
 				const value = options[option.name] ?? option.default;
 				options[option.name] = value;
 				if (value === undefined) {
-					if (option.required) return { embeds: [errorEmbed(`Missing \`${option.name}\`.`)] };
+					if (option.required) return fail(`Missing \`${option.name}\`.`);
 					continue;
 				}
 				if (option.type === "integer" || option.type === "number") {
@@ -67,7 +65,7 @@ export class CommandRegistry {
 						value < (option.min ?? -Infinity) ||
 						value > (option.max ?? Infinity)
 					) {
-						return { embeds: [errorEmbed(`Invalid \`${option.name}\`: ${option.description}`)] };
+						return fail(`Invalid \`${option.name}\`: ${option.description}`);
 					}
 				} else if (
 					(option.type === "boolean" && typeof value !== "boolean") ||
@@ -75,18 +73,21 @@ export class CommandRegistry {
 					(option.type === "user" && (typeof value !== "string" || !/^\d{1,20}$/.test(value))) ||
 					(option.choices && !option.choices.some((choice) => choice.value === value))
 				) {
-					return { embeds: [errorEmbed(`Invalid \`${option.name}\`: ${option.description}`)] };
+					return fail(`Invalid \`${option.name}\`: ${option.description}`);
 				}
 			}
 			return await definition.run({ ...ctx, options });
 		} catch (error) {
-			if (error instanceof EconomyError) return { embeds: [errorEmbed(error.message)] };
+			if (error instanceof EconomyError) return fail(error.message);
 			this.logger?.error(`[${ctx.platform}] ${definition.name} failed`, error);
-			return {
-				embeds: [errorEmbed("The command could not be completed.")],
-			};
+			return fail("The command could not be completed.");
 		}
 	}
+}
+
+/** Error response. Private on platforms that support ephemeral replies. */
+function fail(description: string): CommandResponse {
+	return { embeds: [errorEmbed(description)], ephemeral: true };
 }
 
 /** Standard error embed. */
@@ -98,6 +99,3 @@ export function errorEmbed(description: string): BotEmbed {
 		footer: { text: FOOTER_TEXT },
 	};
 }
-
-import { EconomyError } from "./economy/economy.ts";
-import type { Logger } from "./logger.ts";
