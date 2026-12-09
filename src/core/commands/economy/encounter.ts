@@ -55,7 +55,7 @@ export function createEncounterCommand({ economy }: CommandDeps): CommandDefinit
 					event.story,
 					`${event.action}${event.stamina ? ` Costs ${event.stamina} stamina.` : ""}`,
 					`Reward: **${currencyLabel(event.currency, event.reward)}**`,
-					`Expires <t:${Math.floor(open.expires_at / 1000)}:R>.`,
+					`Expires <t:${Math.floor(open.expiresAt / 1000)}:R>.`,
 					`Use \`${command} ${syntax}\` to accept. Use \`leave\` in place of \`accept\` to walk away.`,
 				].join("\n"),
 			);

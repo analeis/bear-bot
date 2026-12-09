@@ -46,32 +46,14 @@ export interface BotEmbedFooter {
 	iconUrl?: string;
 }
 
-export interface BotEmbedAuthor {
-	name: string;
-	iconUrl?: string;
-	url?: string;
-}
-
 export interface BotEmbed {
 	title?: string;
 	description?: string;
-	url?: string;
 	/** 24-bit RGB colour, e.g. `0x8b5a2b`. */
 	color?: number;
-	/** ISO-8601 timestamp. */
-	timestamp?: string;
 	footer?: BotEmbedFooter;
-	author?: BotEmbedAuthor;
 	image?: { url: string };
-	thumbnail?: { url: string };
 	fields?: BotEmbedField[];
-}
-
-export interface BotAttachment {
-	/** Remote URL of the file. */
-	url: string;
-	/** File name shown to the user. */
-	name: string;
 }
 
 export interface CommandResponse {
@@ -79,8 +61,6 @@ export interface CommandResponse {
 	content?: string;
 	/** Rich embeds. */
 	embeds?: BotEmbed[];
-	/** Files to upload alongside the message. */
-	attachments?: BotAttachment[];
 	/** Whether only the invoking user should see the response. */
 	ephemeral?: boolean;
 }

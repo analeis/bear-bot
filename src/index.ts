@@ -57,13 +57,18 @@ if (config.discord.token) adapters.push(new DiscordAdapter(config.discord, regis
 if (config.fluxer.token) adapters.push(new FluxerAdapter(config.fluxer, registry, logger));
 
 let shuttingDown = false;
+/** Upper bound for one adapter to disconnect; a hung client must not block exit. */
+const STOP_TIMEOUT_MS = 5_000;
 const shutdown = async (reason: string, exitCode = 0) => {
 	if (shuttingDown) return;
 	shuttingDown = true;
 	logger.info(`Stopping bear-bot: ${reason}`);
 	for (const adapter of adapters) {
 		try {
-			await adapter.stop();
+			await Promise.race([
+				adapter.stop(),
+				new Promise<void>((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS)),
+			]);
 		} catch (error) {
 			logger.error(`${adapter.name} failed to stop cleanly:`, error);
 		}

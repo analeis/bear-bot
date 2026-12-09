@@ -1,7 +1,6 @@
 import {
 	type APIApplicationCommandOption,
 	ApplicationCommandOptionType,
-	AttachmentBuilder,
 	type ChatInputCommandInteraction,
 	Client,
 	EmbedBuilder,
@@ -156,9 +155,6 @@ export function toDiscordReply(response: CommandResponse): InteractionReplyOptio
 	return {
 		content: response.content,
 		embeds: (response.embeds ?? []).map(toDiscordEmbed),
-		files: (response.attachments ?? []).map(
-			(attachment) => new AttachmentBuilder(attachment.url, { name: attachment.name }),
-		),
 		allowedMentions: { parse: [] },
 		flags: response.ephemeral ? MessageFlags.Ephemeral : undefined,
 	};
@@ -220,8 +216,13 @@ function toDiscordOption(option: CommandOption): APIApplicationCommandOption {
 		case "user":
 			return { ...base, type: ApplicationCommandOptionType.User };
 		default:
-			return { ...base, type: ApplicationCommandOptionType.String };
+			return assertNever(option.type);
 	}
+}
+
+/** Compile-time exhaustiveness check. */
+function assertNever(value: never): never {
+	throw new Error(`Unhandled value: ${String(value)}`);
 }
 
 /** Best effort display name for the invoking user. */

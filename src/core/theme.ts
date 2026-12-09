@@ -5,11 +5,8 @@ export const COLORS = {
 	primary: 0x8b5a2b,
 	/** Honey gold, used for rewards. */
 	honey: 0xf5a623,
-	success: 0x4ade80,
 	error: 0xef4444,
 	info: 0x60a5fa,
-	legendary: 0xfbbf24,
-	muted: 0x6b7280,
 } as const;
 
 /** The bot's footer, used on every embed. */

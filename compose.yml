@@ -10,6 +10,12 @@ services:
     stop_grace_period: 15s
     security_opt:
       - no-new-privileges:true
+    # The bot only writes /app/data; everything else can stay read-only.
+    read_only: true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     env_file:
       - path: .env
         required: false

@@ -16,10 +16,29 @@ export class CommandRegistry {
 	}
 
 	register(definitions: readonly CommandDefinition[]): this {
+		// Validate first so a collision cannot leave the registry half updated.
+		const names = new Set(this.byName.keys());
+		const aliases = new Set(this.byAlias.keys());
 		for (const definition of definitions) {
-			this.byName.set(definition.name.toLowerCase(), definition);
+			const name = definition.name.toLowerCase();
+			if (names.has(name) || aliases.has(name)) {
+				throw new Error(`Duplicate command name: ${definition.name}`);
+			}
+			names.add(name);
 			for (const alias of definition.aliases ?? []) {
-				this.byAlias.set(alias.toLowerCase(), definition.name.toLowerCase());
+				const key = alias.toLowerCase();
+				if (key === name || names.has(key) || aliases.has(key)) {
+					throw new Error(`Duplicate command alias: ${alias}`);
+				}
+				aliases.add(key);
+			}
+		}
+
+		for (const definition of definitions) {
+			const name = definition.name.toLowerCase();
+			this.byName.set(name, definition);
+			for (const alias of definition.aliases ?? []) {
+				this.byAlias.set(alias.toLowerCase(), name);
 			}
 		}
 		return this;

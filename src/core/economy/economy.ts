@@ -1,5 +1,10 @@
 import type { Database, SQLQueryBindings, Statement } from "bun:sqlite";
-import { ENCOUNTER_LIFETIME, ENCOUNTERS, rollEncounter } from "./encounters.ts";
+import {
+	ENCOUNTER_LIFETIME,
+	ENCOUNTERS,
+	type EncounterDefinition,
+	rollEncounter,
+} from "./encounters.ts";
 import {
 	BARTER,
 	CURRENCY_NAMES,
@@ -30,7 +35,22 @@ interface DenRow {
 export interface Encounter {
 	id: number;
 	kind: string;
-	expires_at: number;
+	expiresAt: number;
+}
+
+/** A bear's den as shown to commands. */
+export interface DenView {
+	stamina: number;
+	gold: number;
+	amber: number;
+	hunts: number;
+	/** Milliseconds until each activity is available again. */
+	cooldowns: Record<Activity, number>;
+}
+
+export interface LeaderboardEntry {
+	userId: string;
+	hunts: number;
 }
 
 export type ActivityResult =
@@ -112,7 +132,7 @@ export class Economy {
 		};
 	}
 
-	den(account: Account) {
+	den(account: Account): DenView {
 		const now = this.now();
 		const den = this.findDen(account);
 		const cooldowns = Object.fromEntries(
@@ -276,7 +296,7 @@ export class Economy {
 
 	encounter({ scope, userId }: Account, now = this.now()): Encounter | null {
 		return this.stmt<Encounter, [string, string, number]>(
-			"SELECT id, kind, expires_at FROM encounters WHERE scope = ? AND user_id = ? AND expires_at > ?",
+			"SELECT id, kind, expires_at AS expiresAt FROM encounters WHERE scope = ? AND user_id = ? AND expires_at > ?",
 		).get(scope, userId, now);
 	}
 
@@ -297,12 +317,12 @@ export class Economy {
 		return (
 			this.stmt<Encounter, [string, string, string, number]>(
 				`INSERT INTO encounters (scope, user_id, kind, expires_at) VALUES (?, ?, ?, ?)
-			 RETURNING id, kind, expires_at`,
+			 RETURNING id, kind, expires_at AS expiresAt`,
 			).get(account.scope, account.userId, kind, now + ENCOUNTER_LIFETIME) ?? undefined
 		);
 	}
 
-	resolveEncounter(account: Account, id: number, choice: "accept" | "leave") {
+	resolveEncounter(account: Account, id: number, choice: "accept" | "leave"): EncounterDefinition {
 		return this.db
 			.transaction(() => {
 				const now = this.now();
@@ -327,9 +347,9 @@ export class Economy {
 			.immediate();
 	}
 
-	leaderboard(scope: string, limit: number) {
-		return this.stmt<{ user_id: string; hunts: number }, [string, number]>(
-			"SELECT user_id, hunts FROM dens WHERE scope = ? AND hunts > 0 ORDER BY hunts DESC, user_id LIMIT ?",
+	leaderboard(scope: string, limit: number): LeaderboardEntry[] {
+		return this.stmt<LeaderboardEntry, [string, number]>(
+			"SELECT user_id AS userId, hunts FROM dens WHERE scope = ? AND hunts > 0 ORDER BY hunts DESC, user_id LIMIT ?",
 		).all(scope, limit);
 	}
 }

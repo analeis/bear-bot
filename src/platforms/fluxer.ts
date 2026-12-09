@@ -21,17 +21,13 @@ const NAMESPACES = new Set(["bear", "bearbot", "b"]);
 export class FluxerAdapter implements PlatformAdapter {
 	readonly name = "fluxer" as const;
 
-	private readonly client: Client;
+	private client?: Client;
 
 	constructor(
 		private readonly config: FluxerConfig,
 		private readonly registry: CommandRegistry,
 		private readonly logger: Logger,
-	) {
-		this.client = new Client(
-			config.apiUrl ? { instance: { api_public: config.apiUrl } } : undefined,
-		);
-	}
+	) {}
 
 	/** Fluxer has no application command registration. */
 	async registerCommands(): Promise<void> {
@@ -46,25 +42,33 @@ export class FluxerAdapter implements PlatformAdapter {
 		const token = this.config.token;
 		if (!token) return;
 
-		this.client.on(Events.Ready, () => {
-			this.logger.info(`logged in as ${this.client.user?.username ?? "bot"}`);
+		// A full discovery document is needed for self-hosted instances: a
+		// partial override would keep the hosted gateway and media endpoints.
+		const client = this.config.apiUrl
+			? await Client.fromDiscovery(this.config.apiUrl)
+			: new Client();
+		this.client = client;
+
+		client.on(Events.Ready, () => {
+			this.logger.info(`logged in as ${client.user?.username ?? "bot"}`);
 		});
 
-		this.client.on(Events.MessageCreate, (message) => {
+		client.on(Events.MessageCreate, (message) => {
 			void this.handleMessage(message).catch((error) => {
 				this.logger.error("[fluxer] could not respond to message", error);
 			});
 		});
 
-		this.client.on(Events.Error, (error) => {
+		client.on(Events.Error, (error) => {
 			this.logger.error("client error:", error);
 		});
 
-		await this.client.login(token);
+		await client.login(token);
 	}
 
 	async stop(): Promise<void> {
-		await this.client.destroy();
+		await this.client?.destroy();
+		this.client = undefined;
 	}
 
 	private async handleMessage(message: Message): Promise<void> {
@@ -164,10 +168,6 @@ export async function dispatchMessage(
 			{
 				content: response.content,
 				embeds: (response.embeds ?? []).map(toFluxerEmbed),
-				files: (response.attachments ?? []).map((attachment) => ({
-					name: attachment.name,
-					url: attachment.url,
-				})),
 			},
 			logger,
 		);
@@ -245,15 +245,15 @@ export function parseOptions(
 	const options = definition.options ?? [];
 	let index = 0;
 
-	// Continue accepting `give item amount @user` alongside `give item @user [amount]`.
-	if (
-		definition.name === "give" &&
-		args.length === 3 &&
-		/^\d+$/.test(args[1] ?? "") &&
-		args[2]?.startsWith("<@")
-	) {
+	// Continue accepting `give item amount user` alongside `give item user [amount]`.
+	if (definition.name === "give" && args.length === 3) {
 		const [item, amount, user] = args;
-		if (item && amount && user) args = [item, user, amount];
+		const target = user === undefined ? undefined : extractUserId(user);
+		const looksLikeId =
+			user !== undefined && target !== undefined && (user.startsWith("<@") || user.length >= 15);
+		if (item && amount && user && /^\d+$/.test(amount) && looksLikeId) {
+			args = [item, user, amount];
+		}
 	}
 
 	for (const option of options) {

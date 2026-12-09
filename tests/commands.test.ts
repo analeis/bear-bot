@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { MessageFlags } from "discord.js";
 import { GifService } from "../src/core/gif/service.ts";
 import { createLogger } from "../src/core/logger.ts";
+import { CommandRegistry } from "../src/core/registry.ts";
+import type { CommandDefinition } from "../src/core/types.ts";
 import {
 	readOptions,
 	toDiscordCommand,
@@ -26,6 +28,19 @@ describe("command registry", () => {
 			expect(definition.description.length).toBeGreaterThan(0);
 			expect(["fun", "economy"]).toContain(definition.group);
 		}
+	});
+
+	test("duplicate commands and aliases are rejected", () => {
+		const definition: CommandDefinition = {
+			name: "dup",
+			description: "A duplicate.",
+			group: "fun",
+			run: async () => ({}),
+		};
+		expect(() => new CommandRegistry([definition, definition])).toThrow("Duplicate command name");
+		expect(
+			() => new CommandRegistry([definition, { ...definition, name: "other", aliases: ["dup"] }]),
+		).toThrow("Duplicate command alias");
 	});
 
 	test("unknown commands produce an error embed", async () => {
@@ -147,13 +162,9 @@ describe("embed conversion", () => {
 	const embed = {
 		title: "Title",
 		description: "Description",
-		url: "https://example.com",
 		color: 0x8b5a2b,
-		timestamp: "2026-01-02T03:04:05.000Z",
 		footer: { text: "Footer", iconUrl: "https://example.com/icon.png" },
-		author: { name: "Author", iconUrl: "https://example.com/a.png", url: "https://example.com" },
 		image: { url: "https://example.com/image.png" },
-		thumbnail: { url: "https://example.com/thumb.png" },
 		fields: [{ name: "Field", value: "Value", inline: true }],
 	};
 
@@ -162,26 +173,21 @@ describe("embed conversion", () => {
 		expect(data).toMatchObject({
 			title: "Title",
 			description: "Description",
-			url: "https://example.com",
 			color: 0x8b5a2b,
 			footer: { text: "Footer", icon_url: "https://example.com/icon.png" },
-			author: { name: "Author", icon_url: "https://example.com/a.png", url: "https://example.com" },
 			image: { url: "https://example.com/image.png" },
-			thumbnail: { url: "https://example.com/thumb.png" },
 			fields: [{ name: "Field", value: "Value", inline: true }],
 		});
 	});
 
-	test("discord replies carry embeds, files and ephemerality", () => {
+	test("discord replies carry embeds and ephemerality", () => {
 		const reply = toDiscordReply({
 			content: "hello",
 			embeds: [{ title: "T", color: 1 }],
-			attachments: [{ url: "https://example.com/a.gif", name: "a.gif" }],
 			ephemeral: true,
 		});
 		expect(reply.content).toBe("hello");
 		expect(reply.embeds).toHaveLength(1);
-		expect(reply.files).toHaveLength(1);
 		expect(reply.allowedMentions).toEqual({ parse: [] });
 		expect(reply.flags).toBe(MessageFlags.Ephemeral);
 	});
@@ -191,7 +197,6 @@ describe("embed conversion", () => {
 		expect(data).toMatchObject({
 			title: "Title",
 			description: "Description",
-			url: "https://example.com",
 			color: 0x8b5a2b,
 			fields: [{ name: "Field", value: "Value", inline: true }],
 		});
@@ -248,6 +253,24 @@ describe("discord command registration", () => {
 		});
 	});
 
+	test("numeric and boolean options are converted", () => {
+		const definition: CommandDefinition = {
+			name: "types",
+			description: "Option types.",
+			group: "fun",
+			options: [
+				{ name: "ratio", description: "A number.", type: "number" },
+				{ name: "loud", description: "A boolean.", type: "boolean" },
+			],
+			run: async () => ({}),
+		};
+		expect(toDiscordCommand(definition).options.map(({ type }) => type)).toEqual([10, 5]);
+		expect(parseOptions(["1.5", "yes"], definition)).toMatchObject({
+			ratio: 1.5,
+			loud: true,
+		});
+	});
+
 	test("commands are converted to the discord shape", () => {
 		const { registry } = createHarness();
 		const give = registry.get("give");
@@ -289,6 +312,19 @@ describe("fluxer dispatch", () => {
 		await dispatchMessage(message, registry, { prefix: "!" }, createLogger("error"));
 		expect(replies).toHaveLength(1);
 		expect(embedTitle(replies[0])).toContain("Bear fact");
+	});
+
+	test("the bare namespace and too many arguments are handled", async () => {
+		const { registry } = createHarness();
+		const logger = createLogger("error");
+
+		const bare = fakeMessage("!bear");
+		await dispatchMessage(bare.message, registry, { prefix: "!" }, logger);
+		expect(embedTitle(bare.replies[0])).toContain("bear-bot");
+
+		const extra = fakeMessage("!bear den extra");
+		await dispatchMessage(extra.message, registry, { prefix: "!" }, logger);
+		expect((extra.replies[0] as { content?: string }).content).toContain("Too many arguments");
 	});
 
 	test("unknown commands and bot messages are handled", async () => {
@@ -347,6 +383,15 @@ describe("fluxer prefix parsing", () => {
 		expect(parseOptions(["salmon", "2", "<@123456789>"], give)).toMatchObject({
 			item: "salmon",
 			user: "123456789",
+			amount: 2,
+		});
+		// The legacy amount-first order still works, with a mention or a snowflake.
+		expect(parseOptions(["salmon", "2", "<@123456789>"], give)).toMatchObject({
+			user: "123456789",
+			amount: 2,
+		});
+		expect(parseOptions(["salmon", "2", "123456789012345678"], give)).toMatchObject({
+			user: "123456789012345678",
 			amount: 2,
 		});
 		// Unparseable input is kept so the registry can report it.

@@ -85,7 +85,7 @@ export function createDenCommands({ economy }: CommandDeps): CommandDefinition[]
 				const rows = economy.leaderboard(scopeFor(ctx), Number(ctx.options.limit));
 				return card(
 					"🏆 Most completed hunts",
-					rows.map((row, index) => `${index + 1}. <@${row.user_id}> — ${row.hunts}`).join("\n") ||
+					rows.map((row, index) => `${index + 1}. <@${row.userId}> — ${row.hunts}`).join("\n") ||
 						"Nobody has completed a hunt yet.",
 				);
 			},

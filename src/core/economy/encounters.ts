@@ -1,6 +1,6 @@
 import type { Currency, Stack } from "./items.ts";
 
-interface EncounterDefinition {
+export interface EncounterDefinition {
 	title: string;
 	story: string;
 	action: string;

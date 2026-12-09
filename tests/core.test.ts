@@ -110,13 +110,24 @@ describe("shared helpers", () => {
 		try {
 			const first = openDatabase(path);
 			expect(version(first)).toBe(SCHEMA_VERSION);
-			// Simulate a database created before versioning existed.
-			first.exec("PRAGMA user_version = 0");
 			first.close();
 
 			const second = openDatabase(path);
 			expect(version(second)).toBe(SCHEMA_VERSION);
 			second.close();
+		} finally {
+			rmSync(directory, { recursive: true });
+		}
+	});
+
+	test("a database from a newer build is rejected", () => {
+		const directory = mkdtempSync(join(tmpdir(), "bear-bot-newer-"));
+		const path = join(directory, "bot.db");
+		try {
+			const db = openDatabase(path);
+			db.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+			db.close();
+			expect(() => openDatabase(path)).toThrow("newer than this build");
 		} finally {
 			rmSync(directory, { recursive: true });
 		}
