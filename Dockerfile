@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM oven/bun:1.4-alpine
+FROM oven/bun:1.5-alpine
 
 ENV NODE_ENV=production DATABASE_PATH=/app/data/bear-bot.db
 WORKDIR /app
